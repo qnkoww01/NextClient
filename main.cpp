@@ -1,0 +1,348 @@
+#include "main.h"
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <net_api.h>
+#include <ranges>
+#include <next_client_mini/client_mini.h>
+#include <parsemsg.h>
+
+#include "camera.h"
+#include "studiorenderer.h"
+#include "view.h"
+#include "fov.h"
+#include "color_chat_in_console.h"
+#include "inspect.h"
+#include "invert_mouse.h"
+
+nitroapi::NitroApiInterface* g_NitroApi;
+
+IGameConsole* g_GameConsole;
+IGameConsoleNext* g_GameConsoleNext;
+
+cldll_func_t cl_funcs;
+cl_enginefunc_t gEngfuncs;
+enginefuncs_t g_engfuncs;
+local_state_t g_LastPlayerState;
+client_data_t g_LastClientData;
+server_t* sv;
+server_static_t* sv_static;
+
+gamehud_t* gHUD;
+int g_iUser1;
+int g_iUser2;
+int g_CurrentWeaponId;
+
+engine_studio_api_t IEngineStudio;
+r_studio_interface_t g_OriginalStudio;
+playermove_t* pmove;
+
+std::unique_ptr<GameHud> g_GameHud;
+static std::vector<std::shared_ptr<nitroapi::Unsubscriber>> g_Unsub;
+
+cvar_t* hud_draw;
+
+nitroapi::EngineData* eng()
+{
+    return g_NitroApi->GetEngineData();
+}
+
+nitroapi::ClientData* client()
+{
+    return g_NitroApi->GetClientData();
+}
+
+static void ClearHudTxt()
+{
+    if (!gHUD)
+        return;
+
+    if (*gHUD->m_pSpriteList)
+        g_NitroApi->GetEngineData()->Mem_Free(*gHUD->m_pSpriteList);
+
+    *gHUD->m_pSpriteList = nullptr;
+    *gHUD->m_iSpriteCountAllRes = 0;
+}
+
+static void HUD_InitPost()
+{
+    CreateInterfaceFn gameui_factory = Sys_GetFactory(
+#ifdef _WIN32
+        "cstrike\\cl_dlls\\gameui.dll"
+#else
+        "cl_dlls/gameui.so"  // in linux version we have only original gameui under valve folder
+#endif
+        );
+
+    g_GameConsole = (IGameConsole*)(InitializeInterface(GAMECONSOLE_INTERFACE_VERSION_GS, &gameui_factory, 1));
+    g_GameConsoleNext = (IGameConsoleNext*)(InitializeInterface(GAMECONSOLE_NEXT_INTERFACE_VERSION, &gameui_factory, 1));
+
+    std::memcpy(&cl_funcs, g_NitroApi->GetEngineData()->cldll_func, sizeof(cl_funcs));
+    std::memcpy(&gEngfuncs, g_NitroApi->GetEngineData()->cl_enginefunc, sizeof(gEngfuncs));
+    std::memcpy(&g_engfuncs, g_NitroApi->GetEngineData()->enginefuncs, sizeof(g_engfuncs));
+    gHUD = g_NitroApi->GetClientData()->gHUD;
+    sv = g_NitroApi->GetEngineData()->server;
+    sv_static = g_NitroApi->GetEngineData()->server_static;
+
+    ViewInit();
+    FovInit();
+    InspectInit();
+    CameraInit();
+    g_GameHud->Init();
+
+    hud_draw = g_engfuncs.pfnCVarGetPointer("hud_draw");
+
+    InvertMouseInit();
+
+    ColorChatInConsolePatch();
+}
+
+static void HUD_RedrawPost(float flTime, int iIntermission, int result)
+{
+    if (hud_draw->value != 0.0)
+        g_GameHud->Draw(flTime);
+}
+
+static void HUD_ResetHandler(HUD_ResetNext next)
+{
+    ClearHudTxt();
+
+    next->Invoke();
+
+    g_GameHud->Reset();
+    ResetInvertMouse();
+}
+
+static int HUD_VidInitHandler(HUD_VidInitNext next)
+{
+    ClearHudTxt();
+
+    next->Invoke();
+
+    ViewVidInit();
+    g_GameHud->VidInit();
+
+    return 1;
+}
+
+static void Hook_V_CalcRefdef(ref_params_s* pparams, V_CalcRefdefNext next)
+{
+    ViewCalcRefdef(pparams, next);
+}
+
+// CYBER: writes cstrike\cyber_state.txt for the Discord status in CyberLauncher.
+static void CyberStatePost(double)
+{
+    static std::chrono::steady_clock::time_point next_write{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_write || !gEngfuncs.pNetAPI)
+        return;
+    next_write = now + std::chrono::seconds(2);
+
+    net_status_t status{};
+    gEngfuncs.pNetAPI->Status(&status);
+
+    const char* ip = "";
+    const char* map = "";
+    int players = 0;
+    int max_players = 0;
+
+    if (status.connected)
+    {
+        ip = gEngfuncs.pNetAPI->AdrToString(&status.remote_address);
+        map = gEngfuncs.pfnGetLevelName();
+        max_players = gEngfuncs.GetMaxClients();
+
+        for (int i = 1; i <= max_players; i++)
+        {
+            hud_player_info_t info{};
+            gEngfuncs.pfnGetPlayerInfo(i, &info);
+            if (info.name && info.name[0])
+                players++;
+        }
+    }
+
+    // "maps/de_dust2.bsp" -> "de_dust2"
+    std::string map_name = map ? map : "";
+    if (map_name.rfind("maps/", 0) == 0)
+        map_name.erase(0, 5);
+    if (map_name.size() > 4 && map_name.compare(map_name.size() - 4, 4, ".bsp") == 0)
+        map_name.resize(map_name.size() - 4);
+
+    if (FILE* f = std::fopen("cstrike\\cyber_state.txt", "w"))
+    {
+        std::fprintf(f, "connected=%d\nip=%s\nmap=%s\nplayers=%d\nmax=%d\n",
+                     status.connected ? 1 : 0, ip ? ip : "", map_name.c_str(), players, max_players);
+        std::fclose(f);
+    }
+}
+
+static void HUD_UpdateClientDataPost(client_data_t* cdata, float flTime, int result)
+{
+    std::memcpy(&g_LastClientData, cdata, sizeof(client_data_t));
+
+    FovHUD_UpdateClientData(cdata, flTime, result);
+    g_GameHud->Think(flTime);
+}
+
+static void HUD_PostRunCmdPost(struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed)
+{
+    std::memcpy(&g_LastPlayerState, to, sizeof(local_state_t));
+}
+
+static void HUD_GetStudioModelInterfacePost(int version, r_studio_interface_t **ppinterface, engine_studio_api_t *pstudio, int result)
+{
+    std::memcpy(&IEngineStudio, pstudio, sizeof(IEngineStudio));
+    std::memcpy(&g_OriginalStudio, *ppinterface, sizeof(g_OriginalStudio));
+
+    (*ppinterface)->StudioDrawModel = StudioDrawModel;
+    (*ppinterface)->StudioDrawPlayer = StudioDrawPlayer;
+}
+
+static void HUD_PlayerMoveInitPost(playermove_t* ppmove)
+{
+    pmove = ppmove;
+}
+
+static int UserMsg_SetFOVHandler(const char* name, int size, void* data, UserMsg_SetFOVNext next)
+{
+    return FovMsgFunc_SetFOV(name, size, data, next);
+}
+
+static void UserMsg_CurWeaponPost(const char* name, int size, void* data, int result)
+{
+    BEGIN_READ(data, size);
+
+    int state = READ_BYTE();
+    int weaponId = READ_CHAR();
+
+    if (weaponId < 1)
+        g_CurrentWeaponId = 0;
+    else if (state)
+        g_CurrentWeaponId = weaponId;
+}
+
+static void UserMsg_InitHUDPost(const char* name, int size, void* data, int result)
+{
+    g_GameHud->InitHUDData();
+    ResetInvertMouse();
+}
+
+static int UserMsg_TextMsgHandler(const char* name, int size, void* data, UserMsg_TextMsgNext next)
+{
+    static const std::string hiddenServerCmds[] = {
+        "client_chat_open\n",
+        "client_chat_team_open\n",
+        "client_chat_close\n",
+    };
+
+    BEGIN_READ(data, size);
+
+    const int destType = READ_BYTE();
+    if (destType == 2)
+    {
+        std::string message = READ_STRING();
+        if (message == "#Game_unknown_command")
+        {
+            std::string command = READ_STRING();
+            if (std::ranges::contains(hiddenServerCmds, command))
+            {
+                return 1;
+            }
+        }
+    }
+
+    return next->Invoke(name, size, data);
+}
+
+static void CL_CreateMoveHandler(float frametime, usercmd_t* cmd, int active, CL_CreateMoveNext next)
+{
+    CL_CreateMove_InvertMousePre(frametime, cmd, active);
+
+    next->Invoke(frametime, cmd, active);
+
+    CL_CreateMove_InvertMousePost(frametime, cmd, active);
+}
+
+static void HUD_ProcessPlayerStateHandler(entity_state_s* dst, const entity_state_s* src, HUD_ProcessPlayerStateNext next)
+{
+    cl_entity_t* localPlayer = gEngfuncs.GetLocalPlayer();
+
+    if (localPlayer->index == dst->number)
+    {
+        g_iUser1 = src->iuser1;
+        g_iUser2 = src->iuser2;
+    }
+
+    next->Invoke(dst, src);
+}
+
+class ClientMini : public ClientMiniInterface
+{
+public:
+    void Init(nitroapi::NitroApiInterface* nitro_api) override
+    {
+        g_NitroApi = nitro_api;
+        gHUD = nullptr;
+
+        MathLib_Init();
+
+        nitroapi::ClientData* client_data = nitro_api->GetClientData();
+        g_Unsub.emplace_back(client_data->HUD_VidInit |= HUD_VidInitHandler);
+        g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
+        g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
+        g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
+        g_Unsub.emplace_back(client_data->HUD_Redraw += HUD_RedrawPost);
+        g_Unsub.emplace_back(client_data->HUD_UpdateClientData += HUD_UpdateClientDataPost);
+        g_Unsub.emplace_back(client_data->V_CalcRefdef |= Hook_V_CalcRefdef);
+        g_Unsub.emplace_back(client_data->HUD_PostRunCmd += HUD_PostRunCmdPost);
+        g_Unsub.emplace_back(client_data->HUD_GetStudioModelInterface += HUD_GetStudioModelInterfacePost);
+        g_Unsub.emplace_back(client_data->HUD_PlayerMoveInit += HUD_PlayerMoveInitPost);
+        g_Unsub.emplace_back(client_data->UserMsg_SetFOV |= UserMsg_SetFOVHandler);
+        g_Unsub.emplace_back(client_data->HUD_ProcessPlayerState |= HUD_ProcessPlayerStateHandler);
+        g_Unsub.emplace_back(client_data->UserMsg_CurWeapon += UserMsg_CurWeaponPost);
+        g_Unsub.emplace_back(client_data->UserMsg_InitHUD += UserMsg_InitHUDPost);
+        g_Unsub.emplace_back(client_data->UserMsg_TextMsg |= UserMsg_TextMsgHandler);
+        g_Unsub.emplace_back(client_data->CL_CreateMove |= CL_CreateMoveHandler);
+
+        g_GameHud = std::make_unique<GameHud>(nitro_api);
+        g_Unsub.emplace_back(client_data->HUD_Shutdown += [] { g_GameHud.reset(); });
+        g_Unsub.emplace_back(eng()->Sys_Error |= [](const char* error, const auto& next) {
+            // Sys_Error exits the process without Host_Shutdown, so HUD_Shutdown never fires on that path.
+            g_GameHud.reset();
+            next->Invoke(error);
+        });
+    }
+
+    void Uninitialize() override
+    {
+        ResetInvertMouse();
+
+        for (auto& unsubscriber: g_Unsub) {
+            unsubscriber->Unsubscribe();
+        }
+        g_Unsub.clear();
+
+        g_GameHud.reset();
+        g_NitroApi = nullptr;
+        g_GameConsole = nullptr;
+        g_GameConsoleNext = nullptr;
+        Q_memset(&cl_funcs, 0, sizeof(cl_funcs));
+        Q_memset(&gEngfuncs, 0, sizeof(gEngfuncs));
+        Q_memset(&g_LastPlayerState, 0, sizeof(g_LastPlayerState));
+        Q_memset(&g_LastClientData, 0, sizeof(g_LastClientData));
+        gHUD = nullptr;
+        Q_memset(&IEngineStudio, 0, sizeof(IEngineStudio));
+        Q_memset(&g_OriginalStudio, 0, sizeof(g_OriginalStudio));
+        pmove = nullptr;
+    }
+
+    void GetVersion(char* buffer, int size) override
+    {
+        if (buffer != nullptr)
+            V_strncpy(buffer, CLIENT_MINI_INTERFACE_VERSION ", " __DATE__ " " __TIME__, size);
+    }
+};
+
+EXPOSE_SINGLE_INTERFACE(ClientMini, ClientMiniInterface, CLIENT_MINI_INTERFACE_VERSION);
