@@ -1,5 +1,9 @@
 #include "main.h"
+#include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <net_api.h>
 #include <ranges>
 #include <next_client_mini/client_mini.h>
 #include <parsemsg.h>
@@ -127,6 +131,53 @@ static void Hook_V_CalcRefdef(ref_params_s* pparams, V_CalcRefdefNext next)
     ViewCalcRefdef(pparams, next);
 }
 
+// CYBER: writes cstrike\cyber_state.txt for the Discord status in CyberLauncher.
+static void CyberStatePost(double)
+{
+    static std::chrono::steady_clock::time_point next_write{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_write || !gEngfuncs.pNetAPI)
+        return;
+    next_write = now + std::chrono::seconds(2);
+
+    net_status_t status{};
+    gEngfuncs.pNetAPI->Status(&status);
+
+    const char* ip = "";
+    const char* map = "";
+    int players = 0;
+    int max_players = 0;
+
+    if (status.connected)
+    {
+        ip = gEngfuncs.pNetAPI->AdrToString(&status.remote_address);
+        map = gEngfuncs.pfnGetLevelName();
+        max_players = gEngfuncs.GetMaxClients();
+
+        for (int i = 1; i <= max_players; i++)
+        {
+            hud_player_info_t info{};
+            gEngfuncs.pfnGetPlayerInfo(i, &info);
+            if (info.name && info.name[0])
+                players++;
+        }
+    }
+
+    // "maps/de_dust2.bsp" -> "de_dust2"
+    std::string map_name = map ? map : "";
+    if (map_name.rfind("maps/", 0) == 0)
+        map_name.erase(0, 5);
+    if (map_name.size() > 4 && map_name.compare(map_name.size() - 4, 4, ".bsp") == 0)
+        map_name.resize(map_name.size() - 4);
+
+    if (FILE* f = std::fopen("cstrike\\cyber_state.txt", "w"))
+    {
+        std::fprintf(f, "connected=%d\nip=%s\nmap=%s\nplayers=%d\nmax=%d\n",
+                     status.connected ? 1 : 0, ip ? ip : "", map_name.c_str(), players, max_players);
+        std::fclose(f);
+    }
+}
+
 static void HUD_UpdateClientDataPost(client_data_t* cdata, float flTime, int result)
 {
     std::memcpy(&g_LastClientData, cdata, sizeof(client_data_t));
@@ -239,6 +290,7 @@ public:
 
         nitroapi::ClientData* client_data = nitro_api->GetClientData();
         g_Unsub.emplace_back(client_data->HUD_VidInit |= HUD_VidInitHandler);
+        g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
         g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
         g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
         g_Unsub.emplace_back(client_data->HUD_Redraw += HUD_RedrawPost);
