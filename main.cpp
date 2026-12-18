@@ -65,6 +65,17 @@ static void ClearHudTxt()
     *gHUD->m_iSpriteCountAllRes = 0;
 }
 
+// CYBER: console command "cyber_friends" (used by the Friends button in GameMenu.res).
+// It only drops a signal file; CyberLauncher sees it and opens the Friends window.
+static void CyberFriendsCmd()
+{
+    if (FILE* f = std::fopen("cstrike\\cyber_friends_open.txt", "w"))
+    {
+        std::fputs("open\n", f);
+        std::fclose(f);
+    }
+}
+
 static void HUD_InitPost()
 {
     CreateInterfaceFn gameui_factory = Sys_GetFactory(
@@ -84,6 +95,8 @@ static void HUD_InitPost()
     gHUD = g_NitroApi->GetClientData()->gHUD;
     sv = g_NitroApi->GetEngineData()->server;
     sv_static = g_NitroApi->GetEngineData()->server_static;
+
+    gEngfuncs.pfnAddCommand(const_cast<char*>("cyber_friends"), CyberFriendsCmd);
 
     ViewInit();
     FovInit();
