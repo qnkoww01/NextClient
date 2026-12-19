@@ -188,7 +188,7 @@ private:
     // Friend names: above the glow on the radar, and above the head in the 3D view.
     void DrawFriendRadarNames(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot);
     void DrawFriendHeadNames(const RadarFrame& frame, std::span<const PlayerJob> jobs);
-    void DrawFriendLabel(int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha);
+    void DrawFriendLabel(int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha, ncl_math::Color color);
     int ComputeNameHeightPx(const RadarFrame& frame);
     void DrawMarker(ncl_math::Vector2 pos, ncl_math::Vector2 dir, int size, ncl_math::Color color);
     void DrawEdgeArrow(ncl_math::Vector2 pos, ncl_math::Vector2 out_dir, int size, ncl_math::Color color);

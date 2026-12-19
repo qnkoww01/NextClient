@@ -63,6 +63,15 @@ namespace
     constexpr ncl_math::Color kFriendNameShadow{0, 0, 0};
     constexpr int kFriendMaxNameChars = 24;
     constexpr int kFriendSlotBase = 80;       // RadarText slots 80..144, clear of the regular names
+    constexpr int kFriendTagRadarSlotBase = 160; // "[Friend]" on the radar: slots 160..224
+    constexpr int kFriendTagHeadSlotBase = 224;  // "[Friend]" above the head: slots 224..288
+    constexpr const char* kFriendTag = "[Friend]";
+    // Radar tag scale: only a few discrete sizes, because the font service never releases fonts.
+    constexpr int kFriendTagLevels = 4;
+    constexpr float kFriendTagLevelStep = 0.15f;  // each level is 15% smaller
+    constexpr float kFriendTagFarDots = 14.0f;    // distance (in dots) at which the tag is smallest
+    constexpr float kFriendTagFarShrink = 0.45f;  // shrink at max distance
+    constexpr float kFriendTagCrowdShrink = 0.08f;// shrink per extra friend on the radar
     constexpr float kHeadHeightStanding = 44.0f; // world units above the player origin
     constexpr float kHeadHeightDucking = 27.0f;
     constexpr float kHeadHeightSpeed = 220.0f;   // units/s: eases a duck instead of snapping
@@ -1047,14 +1056,15 @@ void PlayersLayer::DrawPlayerLayers(const RadarFrame& frame, std::span<const Pla
 }
 
 void PlayersLayer::DrawFriendLabel(
-    int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha
+    int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha,
+    ncl_math::Color color
 )
 {
     if (batched)
     {
         // Shadow first, same slot: the layout is cached by text and size, so it is measured once.
         text_.DrawCentered(slot, name, {top_center.x + 1.0f, top_center.y + 1.0f}, px, kFriendNameShadow.WithAlpha(alpha * 200 / 255));
-        text_.DrawCentered(slot, name, top_center, px, kFriendNameColor.WithAlpha(alpha));
+        text_.DrawCentered(slot, name, top_center, px, color.WithAlpha(alpha));
     }
     else
     {
@@ -1064,31 +1074,36 @@ void PlayersLayer::DrawFriendLabel(
         int x = (int)top_center.x - w / 2;
         int y = (int)top_center.y;
         RadarLabel_Draw(draw_, name, x + 1, y + 1, kFriendNameShadow.WithAlpha(alpha * 200 / 255), flash_alpha);
-        RadarLabel_Draw(draw_, name, x, y, kFriendNameColor.WithAlpha(alpha), flash_alpha);
+        RadarLabel_Draw(draw_, name, x, y, color.WithAlpha(alpha), flash_alpha);
     }
 }
 
 void PlayersLayer::DrawFriendRadarNames(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot)
 {
-    bool any = std::ranges::any_of(jobs, [](const PlayerJob& job) { return job.is_friend && !job.is_self && !job.offscreen; });
-    if (!any)
+    int friend_count = 0;
+    bool have_self = false;
+    ncl_math::Vector2 self_pos{};
+    for (const PlayerJob& job : jobs)
+    {
+        if (job.is_self)
+        {
+            have_self = true;
+            self_pos = job.pos;
+        }
+        else if (job.is_friend && !job.offscreen)
+        {
+            friend_count++;
+        }
+    }
+    if (friend_count == 0)
     {
         return;
     }
 
-    // Larger than the ordinary radar names so it stays readable next to the glow.
-    int px = std::max(11, (int)std::lround(ComputeNameHeightPx(frame) * 1.4f));
-    bool batched = text_.CheckAvailable(px);
-    float flash_fade = RadarLabel_ComputeFlashFadeFor(batched, frame.flash_alpha);
-    if (flash_fade <= 0.0f)
-    {
-        return;
-    }
-
-    if (batched)
-    {
-        draw_.BeginPrims();
-    }
+    // Base size as before; the tag then shrinks with the distance from you and with how many
+    // friends share the radar, in a few fixed steps so the font table never grows.
+    int base_px = std::max(11, (int)std::lround(ComputeNameHeightPx(frame) * 1.4f));
+    float crowd = 1.0f - kFriendTagCrowdShrink * (float)(friend_count - 1);
 
     std::uint64_t done = 0;
     for (const PlayerJob& job : jobs)
@@ -1104,20 +1119,40 @@ void PlayersLayer::DrawFriendRadarNames(const RadarFrame& frame, std::span<const
         }
         done |= bit;
 
-        char name[80];
-        if (!GetFriendName(job.index, name))
+        float scale = crowd;
+        if (have_self)
+        {
+            float dx = job.pos.x - self_pos.x;
+            float dy = job.pos.y - self_pos.y;
+            float t = std::clamp(std::sqrt(dx * dx + dy * dy) / ((float)dot * kFriendTagFarDots), 0.0f, 1.0f);
+            scale *= 1.0f - kFriendTagFarShrink * t;
+        }
+        scale = std::clamp(scale, 0.0f, 1.0f);
+        int level = std::clamp((int)std::lround((1.0f - scale) / kFriendTagLevelStep), 0, kFriendTagLevels - 1);
+        int px = std::max(8, (int)std::lround(base_px * (1.0f - kFriendTagLevelStep * (float)level)));
+
+        bool batched = text_.CheckAvailable(px);
+        float flash_fade = RadarLabel_ComputeFlashFadeFor(batched, frame.flash_alpha);
+        if (flash_fade <= 0.0f)
         {
             continue;
         }
 
-        // The glow reaches 2.4 dots out; the text sits just above it and moves with the marker.
+        // The glow reaches 2.4 dots out; the tag sits just above it and moves with the marker.
         ncl_math::Vector2 top = {job.pos.x, job.pos.y - dot * 2.4f - (float)px - 1.0f};
-        DrawFriendLabel(kFriendSlotBase + job.index, name, top, px, (int)(job.alpha * flash_fade), batched, frame.flash_alpha);
-    }
 
-    if (batched)
-    {
-        draw_.EndPrims();
+        if (batched)
+        {
+            draw_.BeginPrims();
+        }
+        DrawFriendLabel(
+            kFriendTagRadarSlotBase + job.index, kFriendTag, top, px, (int)(job.alpha * flash_fade), batched,
+            frame.flash_alpha, RadarPalette::kFriend
+        );
+        if (batched)
+        {
+            draw_.EndPrims();
+        }
     }
 }
 
@@ -1145,6 +1180,8 @@ void PlayersLayer::DrawFriendHeadNames(const RadarFrame& frame, std::span<const 
 
     int standard = text_.ResolveStandardPx();
     int px = std::max(14, (int)std::lround((standard > 0 ? standard : 14) * 1.1f));
+    int tag_px = std::max(12, (int)std::lround(px * 0.9f));
+    bool tag_batched = text_.CheckAvailable(tag_px);
     bool batched = text_.CheckAvailable(px);
     float flash_fade = RadarLabel_ComputeFlashFadeFor(batched, frame.flash_alpha);
     if (flash_fade <= 0.0f)
@@ -1210,7 +1247,33 @@ void PlayersLayer::DrawFriendHeadNames(const RadarFrame& frame, std::span<const 
             (1.0f + ndc[0]) * 0.5f * (float)screen.iWidth,
             (1.0f - ndc[1]) * 0.5f * (float)screen.iHeight - (float)px
         };
-        DrawFriendLabel(kFriendSlotBase + job.index, name, top, px, (int)(255 * flash_fade), batched, frame.flash_alpha);
+        // Two lines: "[Friend]" on top, the player name right under it.
+        DrawFriendLabel(kFriendSlotBase + job.index, name, top, px, (int)(255 * flash_fade), batched, frame.flash_alpha, kFriendNameColor);
+        if (tag_batched)
+        {
+            // The tag is a different font size, so it gets its own batch.
+            if (batched)
+            {
+                draw_.EndPrims();
+            }
+            draw_.BeginPrims();
+            DrawFriendLabel(
+                kFriendTagHeadSlotBase + job.index, kFriendTag, {top.x, top.y - (float)tag_px - 1.0f}, tag_px,
+                (int)(255 * flash_fade), true, frame.flash_alpha, RadarPalette::kFriend
+            );
+            draw_.EndPrims();
+            if (batched)
+            {
+                draw_.BeginPrims();
+            }
+        }
+        else
+        {
+            DrawFriendLabel(
+                kFriendTagHeadSlotBase + job.index, kFriendTag, {top.x, top.y - (float)tag_px - 1.0f}, tag_px,
+                (int)(255 * flash_fade), false, frame.flash_alpha, RadarPalette::kFriend
+            );
+        }
     }
 
     if (batched)
