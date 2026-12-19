@@ -160,6 +160,8 @@ add_library(${PROJECT_NAME} SHARED
         src/hud/radar/layers/PlayersLayer.cpp
         src/hud/radar/layers/players/PlayerTracks.h
         src/hud/radar/layers/players/PlayerTracks.cpp
+        src/hud/radar/layers/players/FriendsList.h
+        src/hud/radar/layers/players/FriendsList.cpp
         src/hud/radar/layers/players/PlayerMarkerFade.h
         src/hud/radar/layers/players/PlayerMarkerFade.cpp
         src/hud/radar/layers/players/PlayerMarkerHistory.h
