@@ -7,6 +7,7 @@ class CGameUINext : public IGameUINext
 {
     LastConnectionInfo last_connection_info_{};
     std::vector<INextUICallbacks*> listeners_;
+    bool unique_games_enabled_ = false;
 
 public:
     void GetLastConnectionInfo(LastConnectionInfo* out) override;
@@ -15,6 +16,8 @@ public:
     void AddCallbacksListener(INextUICallbacks* listener) override;
     void RemoveCallbacksListener(INextUICallbacks* listener) override;
     void ShowMessageBox(const char* title, const char* text, const char* button_text) override;
+    void SetUniqueGamesEnabled(bool enabled) override { unique_games_enabled_ = enabled; }
+    bool IsUniqueGamesEnabled() const { return unique_games_enabled_; }
 
     void SetLastConnectionInfo(servernetadr_t address, GuiConnectionSource connection_source, const char* sq_map);
     void InvokeInternetServerSelected(uint32_t ip, uint16_t port, int num, int total_servers);
