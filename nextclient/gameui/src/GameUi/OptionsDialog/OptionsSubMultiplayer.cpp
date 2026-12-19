@@ -97,6 +97,7 @@ COptionsSubMultiplayer::COptionsSubMultiplayer(vgui2::Panel *parent) : vgui2::Pr
     hud_radar->SetCommand("HudRadar");
 
     LoadControlSettings("Resource\\OptionsSubMultiplayer.res");
+    hud_radar->SetVisible(false);   // CYBER: the HUD Radar button is not wanted here
 }
 
 COptionsSubMultiplayer::~COptionsSubMultiplayer(void)

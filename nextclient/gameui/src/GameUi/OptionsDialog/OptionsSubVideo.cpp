@@ -151,6 +151,10 @@ COptionsSubVideo::COptionsSubVideo(
 
     LoadControlSettings("Resource\\OptionsSubVideo.res");
     m_pMsaa->GetTooltip()->SetTooltipMaxWidth(360);
+    // CYBER: the MSAA drop-down is not wanted here
+    m_pMsaa->SetVisible(false);
+    if (vgui2::Panel* msaa_label = FindChildByName("MsaaLabel", true))
+        msaa_label->SetVisible(false);
     ResetDisplayModeControls();
     PrepareResolutionList();
 
