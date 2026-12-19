@@ -63,6 +63,8 @@ private:
         int index;
         bool is_self;
         bool is_friend;
+        ncl_math::Vector3 world; // where the radar resolved the player
+        bool live;               // a current client entity, not a radar broadcast report
         ncl_math::Color friend_ring; // the friend's team color, for the thin lines around the glow
     };
 
@@ -88,6 +90,7 @@ private:
     const RadarBroadcast& broadcast_;
     PlayerLastSeen last_seen_;
     FriendsList friends_;
+    std::array<float, kRadarMaxPlayers + 1> head_offset_{}; // smoothed name height above the origin
     std::array<PlayerMarkerFade, kRadarMaxPlayers + 1> marker_fade_{};
     RadarTeam team_ = RadarTeam::Unassigned;
     bool spectating_{};
@@ -182,6 +185,10 @@ private:
     ) const;
     void DrawPlayerLayers(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot, float cone_spread);
     void DrawNames(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot);
+    // Friend names: above the glow on the radar, and above the head in the 3D view.
+    void DrawFriendRadarNames(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot);
+    void DrawFriendHeadNames(const RadarFrame& frame, std::span<const PlayerJob> jobs);
+    void DrawFriendLabel(int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha);
     int ComputeNameHeightPx(const RadarFrame& frame);
     void DrawMarker(ncl_math::Vector2 pos, ncl_math::Vector2 dir, int size, ncl_math::Color color);
     void DrawEdgeArrow(ncl_math::Vector2 pos, ncl_math::Vector2 out_dir, int size, ncl_math::Color color);

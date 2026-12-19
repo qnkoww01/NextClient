@@ -18,6 +18,7 @@
 #include <goldsrc/cvar.h>
 #include <goldsrc/entity.h>
 #include <goldsrc/pmove.h>
+#include <goldsrc/triangle_api.h>
 
 #include "hud/radar/integration/RadarConfig.h"
 #include "hud/radar/integration/RadarDebug.h"
@@ -56,6 +57,29 @@ namespace
 
     // Codepoints, not bytes.
     constexpr int kMaxNameChars = 16;
+
+    // Friend names. White with a dark shadow reads on any background.
+    constexpr ncl_math::Color kFriendNameColor{255, 255, 255};
+    constexpr ncl_math::Color kFriendNameShadow{0, 0, 0};
+    constexpr int kFriendMaxNameChars = 24;
+    constexpr int kFriendSlotBase = 80;       // RadarText slots 80..144, clear of the regular names
+    constexpr float kHeadHeightStanding = 44.0f; // world units above the player origin
+    constexpr float kHeadHeightDucking = 27.0f;
+    constexpr float kHeadHeightSpeed = 220.0f;   // units/s: eases a duck instead of snapping
+
+    bool GetFriendName(int index, char (&out)[80])
+    {
+        goldsrc::hud_player_info_t info;
+        std::memset(&info, 0, sizeof(info));
+        gEngfuncs.pfnGetPlayerInfo(index, &info);
+        if (!info.name || !info.name[0])
+        {
+            return false;
+        }
+        V_strcpy_safe(out, info.name);
+        Q_UnicodeTruncate(out, kFriendMaxNameChars);
+        return true;
+    }
 
     constexpr cvars::CvarDefinition kHealthSizeCvar = radar::FindCvar("hud_radar_health_size");
     static_assert(kHealthSizeCvar.name != nullptr);
@@ -730,6 +754,8 @@ void PlayersLayer::FillPlayerJob(
 
     // Friends: green marker, with the team color kept for the rings. This only recolors a
     // marker that already passed the radar's own visibility rules.
+    job.world = spot.pos;
+    job.live = spot.snapshot && !spot.from_broadcast;
     job.is_friend = false;
     job.friend_ring = col;
     if (!is_self)
@@ -741,6 +767,7 @@ void PlayersLayer::FillPlayerJob(
         {
             job.is_friend = true;
             job.col = RadarPalette::kFriend;
+            job.name = false; // drawn by DrawFriendRadarNames, bigger and above the glow
         }
     }
 }
@@ -1015,6 +1042,181 @@ void PlayersLayer::DrawPlayerLayers(const RadarFrame& frame, std::span<const Pla
     draw_.EndPrims();
 
     DrawNames(frame, jobs, dot);
+    DrawFriendRadarNames(frame, jobs, dot);
+    DrawFriendHeadNames(frame, jobs);
+}
+
+void PlayersLayer::DrawFriendLabel(
+    int slot, const char* name, ncl_math::Vector2 top_center, int px, int alpha, bool batched, int flash_alpha
+)
+{
+    if (batched)
+    {
+        // Shadow first, same slot: the layout is cached by text and size, so it is measured once.
+        text_.DrawCentered(slot, name, {top_center.x + 1.0f, top_center.y + 1.0f}, px, kFriendNameShadow.WithAlpha(alpha * 200 / 255));
+        text_.DrawCentered(slot, name, top_center, px, kFriendNameColor.WithAlpha(alpha));
+    }
+    else
+    {
+        int w = 0;
+        int h = 0;
+        gEngfuncs.pfnDrawConsoleStringLen(name, &w, &h);
+        int x = (int)top_center.x - w / 2;
+        int y = (int)top_center.y;
+        RadarLabel_Draw(draw_, name, x + 1, y + 1, kFriendNameShadow.WithAlpha(alpha * 200 / 255), flash_alpha);
+        RadarLabel_Draw(draw_, name, x, y, kFriendNameColor.WithAlpha(alpha), flash_alpha);
+    }
+}
+
+void PlayersLayer::DrawFriendRadarNames(const RadarFrame& frame, std::span<const PlayerJob> jobs, int dot)
+{
+    bool any = std::ranges::any_of(jobs, [](const PlayerJob& job) { return job.is_friend && !job.is_self && !job.offscreen; });
+    if (!any)
+    {
+        return;
+    }
+
+    // Larger than the ordinary radar names so it stays readable next to the glow.
+    int px = std::max(11, (int)std::lround(ComputeNameHeightPx(frame) * 1.4f));
+    bool batched = text_.CheckAvailable(px);
+    float flash_fade = RadarLabel_ComputeFlashFadeFor(batched, frame.flash_alpha);
+    if (flash_fade <= 0.0f)
+    {
+        return;
+    }
+
+    if (batched)
+    {
+        draw_.BeginPrims();
+    }
+
+    std::uint64_t done = 0;
+    for (const PlayerJob& job : jobs)
+    {
+        if (!job.is_friend || job.is_self || job.offscreen || job.index < 1 || job.index > kRadarMaxPlayers)
+        {
+            continue;
+        }
+        std::uint64_t bit = std::uint64_t{1} << (job.index - 1);
+        if (done & bit)
+        {
+            continue; // the fade pair draws the same player twice
+        }
+        done |= bit;
+
+        char name[80];
+        if (!GetFriendName(job.index, name))
+        {
+            continue;
+        }
+
+        // The glow reaches 2.4 dots out; the text sits just above it and moves with the marker.
+        ncl_math::Vector2 top = {job.pos.x, job.pos.y - dot * 2.4f - (float)px - 1.0f};
+        DrawFriendLabel(kFriendSlotBase + job.index, name, top, px, (int)(job.alpha * flash_fade), batched, frame.flash_alpha);
+    }
+
+    if (batched)
+    {
+        draw_.EndPrims();
+    }
+}
+
+void PlayersLayer::DrawFriendHeadNames(const RadarFrame& frame, std::span<const PlayerJob> jobs)
+{
+    if (!gEngfuncs.pTriAPI || !gEngfuncs.pTriAPI->WorldToScreen)
+    {
+        return;
+    }
+
+    // Only players the radar itself resolved this frame are in `jobs`: teammates it reveals,
+    // and enemies only while they are actually visible. The name never shows more than the radar does.
+    bool any = std::ranges::any_of(jobs, [](const PlayerJob& job) { return job.is_friend && !job.is_self && job.live; });
+    if (!any)
+    {
+        return;
+    }
+
+    goldsrc::SCREENINFO screen{sizeof(screen)};
+    gEngfuncs.pfnGetScreenInfo(&screen);
+    if (screen.iWidth <= 0 || screen.iHeight <= 0)
+    {
+        return;
+    }
+
+    int standard = text_.ResolveStandardPx();
+    int px = std::max(14, (int)std::lround((standard > 0 ? standard : 14) * 1.1f));
+    bool batched = text_.CheckAvailable(px);
+    float flash_fade = RadarLabel_ComputeFlashFadeFor(batched, frame.flash_alpha);
+    if (flash_fade <= 0.0f)
+    {
+        return;
+    }
+
+    if (batched)
+    {
+        draw_.BeginPrims();
+    }
+
+    std::uint64_t done = 0;
+    for (const PlayerJob& job : jobs)
+    {
+        if (!job.is_friend || job.is_self || !job.live || job.index < 1 || job.index > kRadarMaxPlayers)
+        {
+            continue;
+        }
+        std::uint64_t bit = std::uint64_t{1} << (job.index - 1);
+        if (done & bit)
+        {
+            continue;
+        }
+        done |= bit;
+
+        const goldsrc::cl_entity_t* ent = gEngfuncs.GetEntityByIndex(job.index);
+        if (!ent || !ent->player)
+        {
+            continue;
+        }
+
+        // ent->origin is the interpolated render position, so the name glides with the model.
+        float target = ent->curstate.usehull == 1 ? kHeadHeightDucking : kHeadHeightStanding;
+        float& height = head_offset_[job.index];
+        if (height <= 0.0f)
+        {
+            height = target;
+        }
+        else
+        {
+            height += std::clamp(target - height, -kHeadHeightSpeed * frame.dt, kHeadHeightSpeed * frame.dt);
+        }
+
+        float world[3] = {ent->origin[0], ent->origin[1], ent->origin[2] + height};
+        float ndc[3] = {};
+        if (gEngfuncs.pTriAPI->WorldToScreen(world, ndc))
+        {
+            continue; // behind the camera
+        }
+        if (ndc[0] < -1.0f || ndc[0] > 1.0f || ndc[1] < -1.0f || ndc[1] > 1.0f)
+        {
+            continue;
+        }
+
+        char name[80];
+        if (!GetFriendName(job.index, name))
+        {
+            continue;
+        }
+
+        ncl_math::Vector2 top = {
+            (1.0f + ndc[0]) * 0.5f * (float)screen.iWidth,
+            (1.0f - ndc[1]) * 0.5f * (float)screen.iHeight - (float)px
+        };
+        DrawFriendLabel(kFriendSlotBase + job.index, name, top, px, (int)(255 * flash_fade), batched, frame.flash_alpha);
+    }
+
+    if (batched)
+    {
+        draw_.EndPrims();
+    }
 }
 
 int PlayersLayer::ComputeNameHeightPx(const RadarFrame& frame)
