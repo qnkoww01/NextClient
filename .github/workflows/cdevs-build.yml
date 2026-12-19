@@ -1,0 +1,119 @@
+name: CYBER build
+
+# Run it by hand: Actions -> "CYBER build" -> Run workflow.
+# It takes the files you uploaded into the patch/ folder, puts them over the real sources
+# (found by path/name), builds the client (client_mini.dll and the rest) and the launcher
+# (cdevs_hl.exe) and gives you both as downloadable artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_client:
+        description: "Build the game client (NextClient, client_mini.dll)"
+        type: boolean
+        default: true
+      build_launcher:
+        description: "Build the launcher (cdevs_hl.exe from patch/CyberLauncher.cs)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    if: ${{ inputs.build_client }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"   # old third-party CMakeLists (gs-sdk) fail on CMake 4 without it
+    steps:
+      - name: Checkout (with submodules and LFS)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Put the files from patch/ over the sources
+        shell: pwsh
+        run: |
+          $map = @(
+            @{ name = 'PlayersLayer.cpp'; tail = 'hud\radar\layers\players\PlayersLayer.cpp' },
+            @{ name = 'PlayersLayer.h';   tail = 'hud\radar\layers\players\PlayersLayer.h' },
+            @{ name = 'RadarText.h';      tail = 'hud\radar\render\text\RadarText.h' }
+          )
+          $root = (Get-Location).Path
+          $all = @(Get-ChildItem -Path . -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notlike '*\.git\*' -and $_.FullName -notlike (Join-Path $root 'patch\*') })
+          foreach ($m in $map) {
+            $src = Join-Path 'patch' $m.name
+            if (-not (Test-Path $src)) { Write-Host "not uploaded, skipped: $($m.name)"; continue }
+            $hits = @($all | Where-Object { $_.FullName.EndsWith($m.tail, [StringComparison]::OrdinalIgnoreCase) })
+            if ($hits.Count -eq 0) { $hits = @($all | Where-Object { $_.Name -eq $m.name }) }   # fallback: same name anywhere
+            if ($hits.Count -ne 1) {
+              Write-Host "Cannot decide where $($m.name) goes. Matches: $($hits.Count)"
+              $hits | ForEach-Object { Write-Host "  $($_.FullName)" }
+              throw "Expected exactly one $($m.name) in the repo."
+            }
+            Copy-Item -Path $src -Destination $hits[0].FullName -Force
+            Write-Host "patched: $($hits[0].FullName)"
+          }
+
+      - name: Configure (vs2022)
+        shell: pwsh
+        run: cmake --preset vs2022 "-DNEXTCLIENT_INSTALL_DIR=$env:GITHUB_WORKSPACE\out"
+
+      - name: Build (BUILD_ALL, release)
+        shell: pwsh
+        run: cmake --build --preset vs2022-release --target BUILD_ALL
+
+      - name: List the result
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out) { Get-ChildItem out -Recurse -File | Select-Object -First 200 | ForEach-Object { $_.FullName } }
+          Get-ChildItem -Recurse -Filter client_mini.dll -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "found: $($_.FullName)" }
+
+      - name: Upload the client
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextclient-build
+          path: out/
+          if-no-files-found: warn
+
+      - name: Upload client_mini.dll alone
+        uses: actions/upload-artifact@v4
+        with:
+          name: client_mini-dll
+          path: |
+            **/client_mini.dll
+            !**/_deps/**
+          if-no-files-found: warn
+
+  launcher:
+    if: ${{ inputs.build_launcher }}
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build cdevs_hl.exe
+        shell: pwsh
+        run: |
+          if (-not (Test-Path patch\CyberLauncher.cs)) { Write-Host "patch/CyberLauncher.cs not uploaded, nothing to build."; exit 0 }
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+          $csArgs = @('/nologo', '/target:winexe', '/optimize+', '/out:cdevs_hl.exe',
+                    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll')
+          if (Test-Path patch\cs1.6cdevs.ico) { $csArgs += '/win32icon:patch\cs1.6cdevs.ico' } else { Write-Host "no patch/cs1.6cdevs.ico: building without icon" }
+          $csArgs += 'patch\CyberLauncher.cs'
+          & $csc @csArgs
+          if ($LASTEXITCODE -ne 0) { throw "launcher build failed" }
+
+      - name: Upload the launcher
+        if: ${{ hashFiles('patch/CyberLauncher.cs') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdevs_hl-exe
+          path: cdevs_hl.exe
+          if-no-files-found: error
