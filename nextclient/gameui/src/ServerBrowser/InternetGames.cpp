@@ -5,6 +5,7 @@
 #include "ServerBrowserDialog.h"
 
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include <vgui/ILocalize.h>
@@ -138,6 +139,8 @@ void CInternetGames::GetNewServerList()
     m_pGameList->SetSortColumnEx(m_ColumnsMap[GameListColumnType::Password], -1, true);
 
     m_Servers.Clear();
+    // Only the main Internet tab lists the extra servers, not the spectate tab built on this class
+    m_Servers.SetExtraServersEnabled(std::strcmp(GetName(), "InternetGames") == 0);
     m_Servers.RequestInternet(GetFilter(), GetFilterCount());
 
     UpdateRefreshStatusText();

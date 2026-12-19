@@ -3,6 +3,63 @@
 #include <GameUi.h>
 #include <next_engine_mini/MatchmakingServersInterface.h>
 
+#include <string>
+
+#include "FileSystem.h"
+
+namespace
+{
+    constexpr const char* kExtraServersFile = "extra_servers.txt";
+    constexpr size_t kMaxExtraServersFileSize = 64 * 1024;
+
+    std::string ReadExtraServersFile()
+    {
+        std::string text;
+
+        if (g_pFullFileSystem == nullptr)
+            return text;
+
+        FileHandle_t file = g_pFullFileSystem->Open(kExtraServersFile, "rb", "GAME");
+
+        if (file == nullptr)
+            return text;
+
+        const unsigned size = g_pFullFileSystem->Size(file);
+
+        if (size > 0 && size <= kMaxExtraServersFileSize)
+        {
+            text.resize(size);
+            const int read = g_pFullFileSystem->Read(text.data(), static_cast<int>(size), file);
+            text.resize(read > 0 ? static_cast<size_t>(read) : 0);
+        }
+
+        g_pFullFileSystem->Close(file);
+        return text;
+    }
+}
+
+class CServerList::ExtraServerPing final : public ISteamMatchmakingPingResponse
+{
+public:
+    ExtraServerPing(CServerList& owner, size_t index) : owner_(owner), index_(index) {}
+
+    void ServerResponded(gameserveritem_t& server) override
+    {
+        query_ = HSERVERQUERY_INVALID;
+        owner_.OnExtraServerResponded(index_, server);
+    }
+
+    void ServerFailedToRespond() override
+    {
+        query_ = HSERVERQUERY_INVALID;
+        owner_.OnExtraServerFailed(index_);
+    }
+
+    CServerList& owner_;
+    size_t index_;
+    HServerQuery query_ = HSERVERQUERY_INVALID;
+};
+
 CServerList::CServerList(IServerRefreshResponse *response_target) :
     response_target_(response_target)
 {
@@ -25,7 +82,15 @@ void CServerList::RequestInternet(MatchMakingKeyValuePair_t **ppchFilters, uint3
 {
     Clear();
 
+    LoadExtraServers();
+    extra_pings_allowed_ = extra_servers_enabled_;
+
     server_list_request_ = EngineMini()->GetSteamMatchmakingServers()->RequestInternetServerList(SteamUtils()->GetAppID(), ppchFilters, nFilters, this);
+}
+
+void CServerList::SetExtraServersEnabled(bool enabled)
+{
+    extra_servers_enabled_ = enabled;
 }
 
 void CServerList::RequestUnique(MatchMakingKeyValuePair_t **ppchFilters, uint32 nFilters)
@@ -79,10 +144,16 @@ uint32_t CServerList::get_revision() const
 
 void CServerList::StartRefreshServer(int iServer)
 {
-    if (server_list_request_ == nullptr)
+    if (servers_.count(iServer) == 0)
         return;
 
-    if (servers_.count(iServer) == 0)
+    if (IsExtraServerId(iServer))
+    {
+        PingExtraServer(static_cast<size_t>(iServer - kExtraServerIdBase));
+        return;
+    }
+
+    if (server_list_request_ == nullptr)
         return;
 
     EngineMini()->GetSteamMatchmakingServers()->RefreshServer(server_list_request_, iServer);
@@ -93,11 +164,16 @@ void CServerList::StartRefresh()
     if (server_list_request_ == nullptr)
         return;
 
+    extra_pings_allowed_ = extra_servers_enabled_;
+
     EngineMini()->GetSteamMatchmakingServers()->RefreshQuery(server_list_request_);
 }
 
 void CServerList::StopRefresh(IGameList::CancelQueryReason reason)
 {
+    extra_pings_allowed_ = false;
+    CancelExtraServers();
+
     if (server_list_request_ == nullptr)
         return;
 
@@ -106,6 +182,11 @@ void CServerList::StopRefresh(IGameList::CancelQueryReason reason)
 
 void CServerList::Clear()
 {
+    extra_pings_allowed_ = false;
+    CancelExtraServers();
+    extra_pings_.clear();
+    extra_addresses_.clear();
+
     if (server_list_request_ == nullptr)
         return;
 
@@ -163,6 +244,10 @@ void CServerList::RefreshComplete(HServerListRequest hRequest, EMatchMakingServe
         return;
 
     response_target_->RefreshComplete();
+
+    // After the master list is final, so a server found by both is listed once
+    if (extra_pings_allowed_)
+        StartExtraServers();
 }
 
 void CServerList::UpdateServerItem(bool successful_response, int iServer)
@@ -184,4 +269,115 @@ void CServerList::UpdateServerItem(bool successful_response, int iServer)
     }
 
     revision_++;
+}
+
+bool CServerList::IsExtraServerId(int server_id)
+{
+    return server_id >= kExtraServerIdBase;
+}
+
+void CServerList::LoadExtraServers()
+{
+    extra_addresses_.clear();
+
+    if (extra_servers_enabled_)
+        extra_addresses_ = MergeExtraServers(ReadExtraServersFile());
+
+    extra_pings_.clear();
+
+    for (size_t i = 0; i < extra_addresses_.size(); i++)
+        extra_pings_.push_back(std::make_unique<ExtraServerPing>(*this, i));
+}
+
+void CServerList::StartExtraServers()
+{
+    for (size_t i = 0; i < extra_pings_.size(); i++)
+        PingExtraServer(i);
+}
+
+void CServerList::PingExtraServer(size_t index)
+{
+    if (index >= extra_pings_.size())
+        return;
+
+    ExtraServerPing& ping = *extra_pings_[index];
+
+    // One ping at a time per address
+    if (ping.query_ != HSERVERQUERY_INVALID)
+        return;
+
+    const ExtraServerAddress& address = extra_addresses_[index];
+
+    ping.query_ = EngineMini()->GetSteamMatchmakingServers()->PingServer(address.ip, address.port, &ping);
+}
+
+void CServerList::CancelExtraServers()
+{
+    for (auto& ping : extra_pings_)
+    {
+        if (ping->query_ == HSERVERQUERY_INVALID)
+            continue;
+
+        EngineMini()->GetSteamMatchmakingServers()->CancelServerQuery(ping->query_);
+        ping->query_ = HSERVERQUERY_INVALID;
+    }
+}
+
+bool CServerList::IsListedByMaster(const ExtraServerAddress& address) const
+{
+    for (const auto& [id, server] : servers_)
+    {
+        if (IsExtraServerId(id))
+            continue;
+
+        const auto& net = server.gs.m_NetAdr;
+
+        if (net.GetIP() == address.ip && (net.GetQueryPort() == address.port || net.GetConnectionPort() == address.port))
+            return true;
+    }
+
+    return false;
+}
+
+void CServerList::OnExtraServerResponded(size_t index, gameserveritem_t& details)
+{
+    if (!extra_servers_enabled_ || index >= extra_addresses_.size())
+        return;
+
+    const int id = kExtraServerIdBase + static_cast<int>(index);
+    const bool known = servers_.contains(id);
+
+    if (!known && IsListedByMaster(extra_addresses_[index]))
+        return;
+
+    if (known)
+    {
+        servers_.at(id).gs = details;
+        servers_.at(id).hadSuccessfulResponse = true;
+    }
+    else
+    {
+        servers_.emplace(id, serveritem_t(true, id, details, ServerDetailsNext{}));
+    }
+
+    revision_++;
+
+    response_target_->ServerResponded(servers_.at(id));
+}
+
+void CServerList::OnExtraServerFailed(size_t index)
+{
+    if (index >= extra_addresses_.size())
+        return;
+
+    const int id = kExtraServerIdBase + static_cast<int>(index);
+
+    // A server that never answered is not listed at all
+    if (!servers_.contains(id))
+        return;
+
+    servers_.at(id).hadSuccessfulResponse = false;
+    revision_++;
+
+    response_target_->ServerFailedToRespond(servers_.at(id));
 }
