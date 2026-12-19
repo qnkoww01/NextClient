@@ -1,0 +1,612 @@
+diff --git a/nextclient/gameui/src/ServerBrowser/ExtraServers.cpp b/nextclient/gameui/src/ServerBrowser/ExtraServers.cpp
+new file mode 100644
+index 0000000..9c5dccf
+--- /dev/null
++++ b/nextclient/gameui/src/ServerBrowser/ExtraServers.cpp
+@@ -0,0 +1,136 @@
++#include "ExtraServers.h"
++
++#include <algorithm>
++#include <charconv>
++#include <cstddef>
++
++namespace
++{
++    std::string_view Trim(std::string_view s)
++    {
++        while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r'))
++            s.remove_prefix(1);
++
++        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r'))
++            s.remove_suffix(1);
++
++        return s;
++    }
++
++    bool ParseNumber(std::string_view s, unsigned max, unsigned& out)
++    {
++        if (s.empty() || s.size() > 5)
++            return false;
++
++        unsigned value = 0;
++        auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
++
++        if (ec != std::errc{} || end != s.data() + s.size() || value > max)
++            return false;
++
++        out = value;
++        return true;
++    }
++
++    bool ParseLine(std::string_view line, ExtraServerAddress& out)
++    {
++        std::string_view host = line;
++        unsigned port = kDefaultExtraServerPort;
++
++        if (auto colon = line.find(':'); colon != std::string_view::npos)
++        {
++            host = Trim(line.substr(0, colon));
++
++            if (!ParseNumber(Trim(line.substr(colon + 1)), 65535, port) || port == 0)
++                return false;
++        }
++
++        uint32_t ip = 0;
++
++        for (int octet = 0; octet < 4; octet++)
++        {
++            std::string_view part = host;
++
++            if (octet < 3)
++            {
++                auto dot = host.find('.');
++
++                if (dot == std::string_view::npos)
++                    return false;
++
++                part = host.substr(0, dot);
++                host.remove_prefix(dot + 1);
++            }
++
++            unsigned value = 0;
++
++            if (!ParseNumber(part, 255, value))
++                return false;
++
++            ip = (ip << 8) | value;
++        }
++
++        out = {ip, static_cast<uint16_t>(port)};
++        return true;
++    }
++
++    void AddUnique(std::vector<ExtraServerAddress>& list, const ExtraServerAddress& address)
++    {
++        if (std::find(list.begin(), list.end(), address) == list.end())
++            list.push_back(address);
++    }
++}
++
++const std::vector<ExtraServerAddress>& BuiltInExtraServers()
++{
++    static const std::vector<ExtraServerAddress> servers = {
++        {(45u << 24) | (148u << 16) | (118u << 8) | 61u, 7131},    // 45.148.118.61:7131
++        {(45u << 24) | (144u << 16) | (155u << 8) | 14u, 27015},   // 45.144.155.14:27015
++        {(37u << 24) | (59u << 16) | (149u << 8) | 22u, 27015},    // 37.59.149.22:27015
++    };
++
++    return servers;
++}
++
++std::vector<ExtraServerAddress> ParseExtraServers(std::string_view text)
++{
++    std::vector<ExtraServerAddress> result;
++
++    while (!text.empty())
++    {
++        auto end = text.find('\n');
++        std::string_view line = text.substr(0, end);
++        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
++
++        if (auto comment = line.find("//"); comment != std::string_view::npos)
++            line = line.substr(0, comment);
++
++        if (auto comment = line.find('#'); comment != std::string_view::npos)
++            line = line.substr(0, comment);
++
++        line = Trim(line);
++
++        if (line.empty())
++            continue;
++
++        ExtraServerAddress address{};
++
++        if (ParseLine(line, address))
++            AddUnique(result, address);
++    }
++
++    return result;
++}
++
++std::vector<ExtraServerAddress> MergeExtraServers(std::string_view file_text)
++{
++    std::vector<ExtraServerAddress> result;
++
++    for (const auto& address : BuiltInExtraServers())
++        AddUnique(result, address);
++
++    for (const auto& address : ParseExtraServers(file_text))
++        AddUnique(result, address);
++
++    return result;
++}
+diff --git a/nextclient/gameui/src/ServerBrowser/ExtraServers.h b/nextclient/gameui/src/ServerBrowser/ExtraServers.h
+new file mode 100644
+index 0000000..3d56427
+--- /dev/null
++++ b/nextclient/gameui/src/ServerBrowser/ExtraServers.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <cstdint>
++#include <string_view>
++#include <vector>
++
++// A server that the Internet tab pings directly, regardless of whether the master server lists it
++struct ExtraServerAddress
++{
++    uint32_t ip;    // host byte order, a.b.c.d -> (a << 24) | (b << 16) | (c << 8) | d
++    uint16_t port;
++
++    bool operator==(const ExtraServerAddress& other) const = default;
++};
++
++inline constexpr uint16_t kDefaultExtraServerPort = 27015;
++
++// Servers that are always added to the Internet tab
++const std::vector<ExtraServerAddress>& BuiltInExtraServers();
++
++// One "a.b.c.d" or "a.b.c.d:port" per line. Blank lines and text after "//" or "#" are ignored,
++// so are invalid lines and port 0. Duplicates are dropped; the order of first appearance is kept.
++std::vector<ExtraServerAddress> ParseExtraServers(std::string_view text);
++
++// Built-in servers first, then the ones from the file text, without duplicates
++std::vector<ExtraServerAddress> MergeExtraServers(std::string_view file_text);
+diff --git a/nextclient/gameui/src/ServerBrowser/InternetGames.cpp b/nextclient/gameui/src/ServerBrowser/InternetGames.cpp
+index 6e000f8..8531f72 100644
+--- a/nextclient/gameui/src/ServerBrowser/InternetGames.cpp
++++ b/nextclient/gameui/src/ServerBrowser/InternetGames.cpp
+@@ -5,6 +5,7 @@
+ #include "ServerBrowserDialog.h"
+ 
+ #include <cstdio>
++#include <cstring>
+ #include <ctime>
+ 
+ #include <vgui/ILocalize.h>
+@@ -138,6 +139,8 @@ void CInternetGames::GetNewServerList()
+     m_pGameList->SetSortColumnEx(m_ColumnsMap[GameListColumnType::Password], -1, true);
+ 
+     m_Servers.Clear();
++    // Only the main Internet tab lists the extra servers, not the spectate tab built on this class
++    m_Servers.SetExtraServersEnabled(std::strcmp(GetName(), "InternetGames") == 0);
+     m_Servers.RequestInternet(GetFilter(), GetFilterCount());
+ 
+     UpdateRefreshStatusText();
+diff --git a/nextclient/gameui/src/ServerBrowser/ServerList.cpp b/nextclient/gameui/src/ServerBrowser/ServerList.cpp
+index 9692e9e..e9e14ec 100644
+--- a/nextclient/gameui/src/ServerBrowser/ServerList.cpp
++++ b/nextclient/gameui/src/ServerBrowser/ServerList.cpp
+@@ -3,6 +3,63 @@
+ #include <GameUi.h>
+ #include <next_engine_mini/MatchmakingServersInterface.h>
+ 
++#include <string>
++
++#include "FileSystem.h"
++
++namespace
++{
++    constexpr const char* kExtraServersFile = "extra_servers.txt";
++    constexpr size_t kMaxExtraServersFileSize = 64 * 1024;
++
++    std::string ReadExtraServersFile()
++    {
++        std::string text;
++
++        if (g_pFullFileSystem == nullptr)
++            return text;
++
++        FileHandle_t file = g_pFullFileSystem->Open(kExtraServersFile, "rb", "GAME");
++
++        if (file == nullptr)
++            return text;
++
++        const unsigned size = g_pFullFileSystem->Size(file);
++
++        if (size > 0 && size <= kMaxExtraServersFileSize)
++        {
++            text.resize(size);
++            const int read = g_pFullFileSystem->Read(text.data(), static_cast<int>(size), file);
++            text.resize(read > 0 ? static_cast<size_t>(read) : 0);
++        }
++
++        g_pFullFileSystem->Close(file);
++        return text;
++    }
++}
++
++class CServerList::ExtraServerPing final : public ISteamMatchmakingPingResponse
++{
++public:
++    ExtraServerPing(CServerList& owner, size_t index) : owner_(owner), index_(index) {}
++
++    void ServerResponded(gameserveritem_t& server) override
++    {
++        query_ = HSERVERQUERY_INVALID;
++        owner_.OnExtraServerResponded(index_, server);
++    }
++
++    void ServerFailedToRespond() override
++    {
++        query_ = HSERVERQUERY_INVALID;
++        owner_.OnExtraServerFailed(index_);
++    }
++
++    CServerList& owner_;
++    size_t index_;
++    HServerQuery query_ = HSERVERQUERY_INVALID;
++};
++
+ CServerList::CServerList(IServerRefreshResponse *response_target) :
+     response_target_(response_target)
+ {
+@@ -25,9 +82,17 @@ void CServerList::RequestInternet(MatchMakingKeyValuePair_t **ppchFilters, uint3
+ {
+     Clear();
+ 
++    LoadExtraServers();
++    extra_pings_allowed_ = extra_servers_enabled_;
++
+     server_list_request_ = EngineMini()->GetSteamMatchmakingServers()->RequestInternetServerList(SteamUtils()->GetAppID(), ppchFilters, nFilters, this);
+ }
+ 
++void CServerList::SetExtraServersEnabled(bool enabled)
++{
++    extra_servers_enabled_ = enabled;
++}
++
+ void CServerList::RequestUnique(MatchMakingKeyValuePair_t **ppchFilters, uint32 nFilters)
+ {
+     Clear();
+@@ -79,10 +144,16 @@ uint32_t CServerList::get_revision() const
+ 
+ void CServerList::StartRefreshServer(int iServer)
+ {
+-    if (server_list_request_ == nullptr)
++    if (servers_.count(iServer) == 0)
+         return;
+ 
+-    if (servers_.count(iServer) == 0)
++    if (IsExtraServerId(iServer))
++    {
++        PingExtraServer(static_cast<size_t>(iServer - kExtraServerIdBase));
++        return;
++    }
++
++    if (server_list_request_ == nullptr)
+         return;
+ 
+     EngineMini()->GetSteamMatchmakingServers()->RefreshServer(server_list_request_, iServer);
+@@ -93,11 +164,16 @@ void CServerList::StartRefresh()
+     if (server_list_request_ == nullptr)
+         return;
+ 
++    extra_pings_allowed_ = extra_servers_enabled_;
++
+     EngineMini()->GetSteamMatchmakingServers()->RefreshQuery(server_list_request_);
+ }
+ 
+ void CServerList::StopRefresh(IGameList::CancelQueryReason reason)
+ {
++    extra_pings_allowed_ = false;
++    CancelExtraServers();
++
+     if (server_list_request_ == nullptr)
+         return;
+ 
+@@ -106,6 +182,11 @@ void CServerList::StopRefresh(IGameList::CancelQueryReason reason)
+ 
+ void CServerList::Clear()
+ {
++    extra_pings_allowed_ = false;
++    CancelExtraServers();
++    extra_pings_.clear();
++    extra_addresses_.clear();
++
+     if (server_list_request_ == nullptr)
+         return;
+ 
+@@ -163,6 +244,10 @@ void CServerList::RefreshComplete(HServerListRequest hRequest, EMatchMakingServe
+         return;
+ 
+     response_target_->RefreshComplete();
++
++    // After the master list is final, so a server found by both is listed once
++    if (extra_pings_allowed_)
++        StartExtraServers();
+ }
+ 
+ void CServerList::UpdateServerItem(bool successful_response, int iServer)
+@@ -185,3 +270,114 @@ void CServerList::UpdateServerItem(bool successful_response, int iServer)
+ 
+     revision_++;
+ }
++
++bool CServerList::IsExtraServerId(int server_id)
++{
++    return server_id >= kExtraServerIdBase;
++}
++
++void CServerList::LoadExtraServers()
++{
++    extra_addresses_.clear();
++
++    if (extra_servers_enabled_)
++        extra_addresses_ = MergeExtraServers(ReadExtraServersFile());
++
++    extra_pings_.clear();
++
++    for (size_t i = 0; i < extra_addresses_.size(); i++)
++        extra_pings_.push_back(std::make_unique<ExtraServerPing>(*this, i));
++}
++
++void CServerList::StartExtraServers()
++{
++    for (size_t i = 0; i < extra_pings_.size(); i++)
++        PingExtraServer(i);
++}
++
++void CServerList::PingExtraServer(size_t index)
++{
++    if (index >= extra_pings_.size())
++        return;
++
++    ExtraServerPing& ping = *extra_pings_[index];
++
++    // One ping at a time per address
++    if (ping.query_ != HSERVERQUERY_INVALID)
++        return;
++
++    const ExtraServerAddress& address = extra_addresses_[index];
++
++    ping.query_ = EngineMini()->GetSteamMatchmakingServers()->PingServer(address.ip, address.port, &ping);
++}
++
++void CServerList::CancelExtraServers()
++{
++    for (auto& ping : extra_pings_)
++    {
++        if (ping->query_ == HSERVERQUERY_INVALID)
++            continue;
++
++        EngineMini()->GetSteamMatchmakingServers()->CancelServerQuery(ping->query_);
++        ping->query_ = HSERVERQUERY_INVALID;
++    }
++}
++
++bool CServerList::IsListedByMaster(const ExtraServerAddress& address) const
++{
++    for (const auto& [id, server] : servers_)
++    {
++        if (IsExtraServerId(id))
++            continue;
++
++        const auto& net = server.gs.m_NetAdr;
++
++        if (net.GetIP() == address.ip && (net.GetQueryPort() == address.port || net.GetConnectionPort() == address.port))
++            return true;
++    }
++
++    return false;
++}
++
++void CServerList::OnExtraServerResponded(size_t index, gameserveritem_t& details)
++{
++    if (!extra_servers_enabled_ || index >= extra_addresses_.size())
++        return;
++
++    const int id = kExtraServerIdBase + static_cast<int>(index);
++    const bool known = servers_.contains(id);
++
++    if (!known && IsListedByMaster(extra_addresses_[index]))
++        return;
++
++    if (known)
++    {
++        servers_.at(id).gs = details;
++        servers_.at(id).hadSuccessfulResponse = true;
++    }
++    else
++    {
++        servers_.emplace(id, serveritem_t(true, id, details, ServerDetailsNext{}));
++    }
++
++    revision_++;
++
++    response_target_->ServerResponded(servers_.at(id));
++}
++
++void CServerList::OnExtraServerFailed(size_t index)
++{
++    if (index >= extra_addresses_.size())
++        return;
++
++    const int id = kExtraServerIdBase + static_cast<int>(index);
++
++    // A server that never answered is not listed at all
++    if (!servers_.contains(id))
++        return;
++
++    servers_.at(id).hadSuccessfulResponse = false;
++    revision_++;
++
++    response_target_->ServerFailedToRespond(servers_.at(id));
++}
+diff --git a/nextclient/gameui/src/ServerBrowser/ServerList.h b/nextclient/gameui/src/ServerBrowser/ServerList.h
+index db16837..6e6878f 100644
+--- a/nextclient/gameui/src/ServerBrowser/ServerList.h
++++ b/nextclient/gameui/src/ServerBrowser/ServerList.h
+@@ -1,11 +1,14 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <memory>
+ #include <unordered_map>
++#include <vector>
+ #include <steam/steam_api.h>
+ #include "serveritem.h"
+ #include "IServerRefreshResponse.h"
+ #include "IGameList.h"
++#include "ExtraServers.h"
+ 
+ class CServerList : public ISteamMatchmakingServerListResponse
+ {
+@@ -16,6 +19,16 @@ class CServerList : public ISteamMatchmakingServerListResponse
+     std::unordered_map<int, serveritem_t> servers_;
+     uint32_t revision_{};
+ 
++    // Extra servers (ExtraServers.h) are pinged directly after the master list refresh completes,
++    // so a server that is already in the master list is never listed twice
++    class ExtraServerPing;
++    static constexpr int kExtraServerIdBase = 0x40000000;
++
++    std::vector<ExtraServerAddress> extra_addresses_;
++    std::vector<std::unique_ptr<ExtraServerPing>> extra_pings_;
++    bool extra_servers_enabled_ = false;
++    bool extra_pings_allowed_ = false;
++
+ public:
+     explicit CServerList(IServerRefreshResponse* response_target);
+     ~CServerList();
+@@ -28,6 +41,9 @@ public:
+     void RequestFriends(MatchMakingKeyValuePair_t **ppchFilters, uint32 nFilters);
+     void RequestLan();
+ 
++    // Only the Internet tab lists the extra servers. Takes effect with the next RequestInternet
++    void SetExtraServersEnabled(bool enabled);
++
+     bool IsServerExists(int iServer);
+     serveritem_t &GetServer(int iServer);
+     unsigned int ServerCount();
+@@ -48,5 +64,14 @@ public:
+ 
+ private:
+     void UpdateServerItem(bool successful_response, int iServer);
++
++    static bool IsExtraServerId(int server_id);
++    void LoadExtraServers();
++    void StartExtraServers();
++    void PingExtraServer(size_t index);
++    void CancelExtraServers();
++    bool IsListedByMaster(const ExtraServerAddress& address) const;
++    void OnExtraServerResponded(size_t index, gameserveritem_t& details);
++    void OnExtraServerFailed(size_t index);
+ };
+ 
+diff --git a/nextclient/gameui/tests/CMakeLists.txt b/nextclient/gameui/tests/CMakeLists.txt
+index dd7f2db..22665d9 100644
+--- a/nextclient/gameui/tests/CMakeLists.txt
++++ b/nextclient/gameui/tests/CMakeLists.txt
+@@ -38,6 +38,8 @@ add_executable(${TARGET_NAME}
+         HudNumberSpritesTests.cpp
+         ../src/GameUi/Controls/hud_number_sprites.cpp
+         ServerBrowserTextTests.cpp
++        ExtraServersTests.cpp
++        ${CMAKE_CURRENT_SOURCE_DIR}/../src/ServerBrowser/ExtraServers.cpp
+         ServerFilterCountsTests.cpp
+         ServerGameModeNamesTests.cpp
+         ${CMAKE_CURRENT_SOURCE_DIR}/../src/ServerBrowser/ServerBrowserText.cpp
+diff --git a/nextclient/gameui/tests/ExtraServersTests.cpp b/nextclient/gameui/tests/ExtraServersTests.cpp
+new file mode 100644
+index 0000000..df9eb4d
+--- /dev/null
++++ b/nextclient/gameui/tests/ExtraServersTests.cpp
+@@ -0,0 +1,77 @@
++#include <gtest/gtest.h>
++
++#include "ServerBrowser/ExtraServers.h"
++
++namespace
++{
++    constexpr uint32_t Ip(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
++    {
++        return (a << 24) | (b << 16) | (c << 8) | d;
++    }
++}
++
++TEST(ExtraServers, ParsesAddressWithPort)
++{
++    auto servers = ParseExtraServers("45.148.118.61:7131\n");
++
++    ASSERT_EQ(servers.size(), 1u);
++    EXPECT_EQ(servers[0].ip, Ip(45, 148, 118, 61));
++    EXPECT_EQ(servers[0].port, 7131);
++}
++
++TEST(ExtraServers, MissingPortUsesDefault)
++{
++    auto servers = ParseExtraServers("37.59.149.22");
++
++    ASSERT_EQ(servers.size(), 1u);
++    EXPECT_EQ(servers[0].port, kDefaultExtraServerPort);
++}
++
++TEST(ExtraServers, IgnoresCommentsBlankLinesAndWindowsLineEndings)
++{
++    auto servers = ParseExtraServers("// my servers\r\n\r\n  1.2.3.4:27016  # main\r\n# 5.6.7.8:27015\r\n");
++
++    ASSERT_EQ(servers.size(), 1u);
++    EXPECT_EQ(servers[0].ip, Ip(1, 2, 3, 4));
++    EXPECT_EQ(servers[0].port, 27016);
++}
++
++TEST(ExtraServers, RejectsInvalidLines)
++{
++    EXPECT_TRUE(ParseExtraServers("256.1.1.1:27015").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3:27015").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3.4.5").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3.4:0").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3.4:65536").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3.4:abc").empty());
++    EXPECT_TRUE(ParseExtraServers("example.com:27015").empty());
++    EXPECT_TRUE(ParseExtraServers("1.2.3.4:").empty());
++}
++
++TEST(ExtraServers, DropsDuplicatesAndKeepsOrder)
++{
++    auto servers = ParseExtraServers("1.1.1.1:1\n2.2.2.2:2\n1.1.1.1:1\n");
++
++    ASSERT_EQ(servers.size(), 2u);
++    EXPECT_EQ(servers[0].ip, Ip(1, 1, 1, 1));
++    EXPECT_EQ(servers[1].ip, Ip(2, 2, 2, 2));
++}
++
++TEST(ExtraServers, BuiltInServersComeFirstAndAreNotRepeated)
++{
++    auto servers = MergeExtraServers("45.144.155.14:27015\n9.9.9.9:27015\n");
++
++    ASSERT_EQ(servers.size(), BuiltInExtraServers().size() + 1);
++    EXPECT_EQ(servers[0], BuiltInExtraServers()[0]);
++    EXPECT_EQ(servers.back().ip, Ip(9, 9, 9, 9));
++}
++
++TEST(ExtraServers, BuiltInListHasTheThreeServers)
++{
++    const auto& servers = BuiltInExtraServers();
++
++    ASSERT_EQ(servers.size(), 3u);
++    EXPECT_EQ(servers[0], (ExtraServerAddress{Ip(45, 148, 118, 61), 7131}));
++    EXPECT_EQ(servers[1], (ExtraServerAddress{Ip(45, 144, 155, 14), 27015}));
++    EXPECT_EQ(servers[2], (ExtraServerAddress{Ip(37, 59, 149, 22), 27015}));
++}
