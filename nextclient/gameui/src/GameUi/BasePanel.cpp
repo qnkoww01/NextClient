@@ -34,6 +34,7 @@
 #include "ToolBar.h"
 #include "GameConsole.h"
 #include "PlayerListDialog.h"
+#include "FriendsDialog.h"
 
 #include <goldsrc/client_api.h>
 
@@ -1029,6 +1030,10 @@ void CBasePanel::RunMenuCommand(const char *command)
             dlg->DoModal();
         }
     }
+    else if (!Q_stricmp(command, "OpenFriendsDialog"))
+    {
+        OnOpenFriendsDialog();
+    }
     else if (!Q_stricmp(command, "OpenPlayerListDialog"))
     {
         OnOpenPlayerListDialog();
@@ -1144,6 +1149,16 @@ void CBasePanel::OnOpenOptionsDialog(const char* tabName)
     {
         m_hOptionsDialog->OpenTab(tabName);
     }
+}
+
+void CBasePanel::OnOpenFriendsDialog()
+{
+    if (!m_hFriendsDialog.Get())
+    {
+        m_hFriendsDialog = new CFriendsDialog(this);
+        PositionDialog(m_hFriendsDialog);
+    }
+    m_hFriendsDialog->Activate();
 }
 
 void CBasePanel::OnOpenPlayerListDialog()

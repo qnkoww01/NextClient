@@ -154,6 +154,7 @@ public:
     void OnOpenQuitConfirmationDialog(void);
     void OnOpenOptionsDialog(const char* tabName = nullptr);
     void OnOpenPlayerListDialog();
+    void OnOpenFriendsDialog();
     void OnSizeChanged(int newWide, int newTall) override;
     void OnGameUIHidden(void);
 
@@ -238,6 +239,7 @@ private:
     vgui2::DHANDLE<COptionsDialog> m_hOptionsDialog;
     vgui2::DHANDLE<CCreateMultiplayerGameDialog> m_hCreateMultiplayerGameDialog;
     vgui2::DHANDLE<vgui2::Frame> m_hPlayerListDialog;;
+    vgui2::DHANDLE<vgui2::Frame> m_hFriendsDialog;
     vgui2::DHANDLE<vgui2::QueryBox> m_hQuitQueryBox;
 
     vgui2::AnimationController *m_pConsoleAnimationController;

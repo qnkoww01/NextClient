@@ -1,8 +1,11 @@
 #include "main.h"
 
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <string>
 #include <ranges>
 #include <thread>
 
@@ -93,6 +96,98 @@ static void ClearHudTxt()
     *gHUD->m_iSpriteCountAllRes = 0;
 }
 
+// CYBER: console command "cyber_friends" (used by the Friends button in GameMenu.res).
+// It only drops a signal file; CyberLauncher sees it and opens the Friends window.
+static void CyberFriendsCmd()
+{
+    if (FILE* f = std::fopen("cstrike/cyber_friends_open.txt", "w"))
+    {
+        std::fputs("open\n", f);
+        std::fclose(f);
+    }
+}
+
+// CYBER: minimal copy of the HLSDK net_api layout (the repo only forward-declares net_api_t).
+namespace cyber_net
+{
+    struct netadr_t
+    {
+        int type;
+        unsigned char ip[4];
+        unsigned char ipx[10];
+        unsigned short port;
+    };
+
+    struct net_status_t
+    {
+        int connected;
+        netadr_t local_address;
+        netadr_t remote_address;
+        int packet_loss;
+        double latency;
+        double connection_time;
+        double rate;
+    };
+
+    struct net_api_t
+    {
+        void (*InitNetworking)();
+        void (*Status)(net_status_t* status);
+        void (*SendRequest)(int, int, int, double, netadr_t*, void*);
+        void (*CancelRequest)(int);
+        void (*CancelAllRequests)();
+        char* (*AdrToString)(netadr_t* a);
+    };
+} // namespace cyber_net
+
+// CYBER: writes cstrike/cyber_state.txt for the Discord status in CyberLauncher.
+static void CyberStatePost(double)
+{
+    static std::chrono::steady_clock::time_point next_write{};
+    const auto now = std::chrono::steady_clock::now();
+    auto* net = reinterpret_cast<cyber_net::net_api_t*>(gEngfuncs.pNetAPI);
+    if (now < next_write || !net)
+        return;
+    next_write = now + std::chrono::seconds(2);
+
+    cyber_net::net_status_t status{};
+    net->Status(&status);
+
+    const char* ip = "";
+    const char* map = "";
+    int players = 0;
+    int max_players = 0;
+
+    if (status.connected)
+    {
+        ip = net->AdrToString(&status.remote_address);
+        map = gEngfuncs.pfnGetLevelName();
+        max_players = gEngfuncs.GetMaxClients();
+
+        for (int i = 1; i <= max_players; i++)
+        {
+            goldsrc::hud_player_info_t info{};
+            gEngfuncs.pfnGetPlayerInfo(i, &info);
+            if (info.name && info.name[0])
+                players++;
+        }
+    }
+
+    // "maps/de_dust2.bsp" -> "de_dust2"
+    std::string map_name = map ? map : "";
+    if (map_name.rfind("maps/", 0) == 0)
+        map_name.erase(0, 5);
+    if (map_name.size() > 4 && map_name.compare(map_name.size() - 4, 4, ".bsp") == 0)
+        map_name.resize(map_name.size() - 4);
+
+    if (FILE* f = std::fopen("cstrike/cyber_state.txt", "w"))
+    {
+        std::fprintf(f, "connected=%d\nip=%s\nmap=%s\nplayers=%d\nmax=%d\n",
+                     status.connected ? 1 : 0, ip ? ip : "", map_name.c_str(), players, max_players);
+        std::fclose(f);
+    }
+}
+
 static void HUD_InitPost()
 {
     CreateInterfaceFn gameui_factory = Sys_GetFactory(
@@ -112,6 +207,8 @@ static void HUD_InitPost()
     gHUD = g_NitroApi->GetClientData()->gHUD;
     sv = g_NitroApi->GetEngineData()->server;
     sv_static = g_NitroApi->GetEngineData()->server_static;
+
+    gEngfuncs.pfnAddCommand("cyber_friends", CyberFriendsCmd);
 
     ViewInit();
     FovInit();
@@ -360,6 +457,7 @@ public:
         g_Unsub.emplace_back(client_data->HUD_VidInit |= HUD_VidInitHandler);
         g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
         g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
+        g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
         g_Unsub.emplace_back(client_data->HUD_Redraw |= HUD_RedrawHandler);
         g_Unsub.emplace_back(client_data->HUD_UpdateClientData += HUD_UpdateClientDataPost);
         g_Unsub.emplace_back(client_data->V_CalcRefdef |= Hook_V_CalcRefdef);
