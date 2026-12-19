@@ -71,6 +71,9 @@ public:
     virtual void RemoveCallbacksListener(INextUICallbacks* listener) = 0;
     // Displays a simple modal window with a single button that closes the window
     virtual void ShowMessageBox(const char* title, const char* text, const char* button_text) = 0;
+
+    // CYBER: must stay LAST. NextClient engine calls this vtable slot (index 7).
+    virtual void SetUniqueGamesEnabled(bool enabled) = 0;
 };
 
 #define GAMEUI_NEXT_INTERFACE_VERSION "GameUINext004"
