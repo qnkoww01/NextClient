@@ -14,6 +14,7 @@
 #include "hud/radar/RadarLimits.h"
 #include "hud/radar/layers/players/DeathMarks.h"
 #include "hud/radar/layers/players/PlayerTracks.h"
+#include "hud/radar/layers/players/FriendsList.h"
 #include "hud/radar/layers/players/PlayerLastSeen.h"
 #include "hud/radar/layers/players/PlayerMarkerFade.h"
 #include "hud/radar/layers/players/PlayerMarkerHistory.h"
@@ -61,6 +62,8 @@ private:
         bool offscreen;
         int index;
         bool is_self;
+        bool is_friend;
+        ncl_math::Color friend_ring; // the friend's team color, for the thin lines around the glow
     };
 
     // The position selected by the reveal and source policy.
@@ -84,6 +87,7 @@ private:
     RadarText& text_;
     const RadarBroadcast& broadcast_;
     PlayerLastSeen last_seen_;
+    FriendsList friends_;
     std::array<PlayerMarkerFade, kRadarMaxPlayers + 1> marker_fade_{};
     RadarTeam team_ = RadarTeam::Unassigned;
     bool spectating_{};

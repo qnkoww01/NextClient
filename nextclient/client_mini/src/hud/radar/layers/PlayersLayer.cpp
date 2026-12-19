@@ -125,6 +125,7 @@ void PlayersLayer::BeginFrame(float time)
     overlapping_players_ = 0;
     snapshot_step_players_ = 0;
     tracks_.BeginFrame(time);
+    friends_.Update();
 }
 
 void PlayersLayer::Draw(const RadarFrame& frame)
@@ -726,6 +727,22 @@ void PlayersLayer::FillPlayerJob(
     job.name = !placement.offscreen && g_RadarCfg.names->value != 0.0f;
     job.index = player;
     job.is_self = is_self;
+
+    // Friends: green marker, with the team color kept for the rings. This only recolors a
+    // marker that already passed the radar's own visibility rules.
+    job.is_friend = false;
+    job.friend_ring = col;
+    if (!is_self)
+    {
+        goldsrc::hud_player_info_t finfo;
+        std::memset(&finfo, 0, sizeof(finfo));
+        gEngfuncs.pfnGetPlayerInfo(player, &finfo);
+        if (finfo.name && finfo.name[0] && friends_.IsFriend(finfo.name))
+        {
+            job.is_friend = true;
+            job.col = RadarPalette::kFriend;
+        }
+    }
 }
 
 std::span<const PlayersLayer::PlayerJob> PlayersLayer::CollectPlayerJobs(
@@ -952,6 +969,23 @@ void PlayersLayer::DrawPlayerLayers(const RadarFrame& frame, std::span<const Pla
         else
         {
             DrawMarker(job.pos, job.dir, dot, job.col.WithAlpha(job.alpha));
+        }
+        for (size_t friend_index = first; friend_index <= index; friend_index++)
+        {
+            const PlayerJob& fr = jobs[friend_index];
+            if (!fr.is_friend || fr.offscreen)
+            {
+                continue;
+            }
+
+            // Soft green glow, then three hairline rings in the team color (CT blue / T red).
+            const float d = (float)dot;
+            draw_.DrawDisc(fr.pos, d * 1.9f, RadarPalette::kFriend.WithAlpha(fr.alpha * 45 / 255));
+            const float radii[3] = {1.9f, 2.15f, 2.4f};
+            for (float r : radii)
+            {
+                draw_.DrawRing(fr.pos, d * r, d * r - std::max(0.6f, d * 0.07f), fr.friend_ring.WithAlpha(fr.alpha));
+            }
         }
         for (size_t carrier_index = first; carrier_index <= index; carrier_index++)
         {
