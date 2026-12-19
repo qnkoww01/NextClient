@@ -49,7 +49,7 @@ private:
     };
 
     // Must precede slots_, whose type uses this array bound.
-    static constexpr int kMaxSlots = 160;
+    static constexpr int kMaxSlots = 300;
 
     std::array<Layout, kMaxSlots> slots_{};
     Layout scratch_{};
