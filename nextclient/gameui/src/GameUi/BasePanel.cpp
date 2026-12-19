@@ -32,6 +32,7 @@
 #include "ToolBar.h"
 #include "GameConsole.h"
 #include "PlayerListDialog.h"
+#include "FriendsDialog.h"
 
 #include <keydefs.h>
 
@@ -1005,6 +1006,10 @@ void CBasePanel::RunMenuCommand(const char *command)
     {
         OnOpenPlayerListDialog();
     }
+    else if (!Q_stricmp(command, "OpenFriendsDialog"))
+    {
+        OnOpenFriendsDialog();
+    }
     else if (!Q_strncmp(command, kConnectTo, sizeof(kConnectTo) - 1))
     {
         std::vector<std::string> args;
@@ -1116,6 +1121,16 @@ void CBasePanel::OnOpenOptionsDialog(const char* tabName)
     {
         m_hOptionsDialog->OpenTab(tabName);
     }
+}
+
+void CBasePanel::OnOpenFriendsDialog()
+{
+    if (!m_hFriendsDialog.Get())
+    {
+        m_hFriendsDialog = new CFriendsDialog(this);
+        PositionDialog(m_hFriendsDialog);
+    }
+    m_hFriendsDialog->Activate();
 }
 
 void CBasePanel::OnOpenPlayerListDialog()
