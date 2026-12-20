@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -27,6 +28,7 @@ namespace
 {
     constexpr const char* kDataFile = "cstrike\\cyber_friends_data.txt";
     constexpr const char* kCmdFile = "cstrike\\cyber_friends_cmd.txt";
+    constexpr const char* kUiFile = "cstrike\\cyber_friends_ui.txt";   // read by CyberLauncher (is the Group Chat tab open?)
 
     std::vector<std::string> SplitTabs(const std::string& line)
     {
@@ -49,6 +51,30 @@ namespace
     int ToInt(const std::string& s)
     {
         return static_cast<int>(std::strtol(s.c_str(), nullptr, 10));
+    }
+
+    long long ToInt64(const std::string& s)
+    {
+        return std::strtoll(s.c_str(), nullptr, 10);
+    }
+
+    // 1..100 are shown as they are, then "+100", "+1k", "+10k", "+100k", "+500k", "+1m"
+    std::string FormatCount(int n)
+    {
+        struct Step
+        {
+            int above;
+            const char* text;
+        };
+        static const Step steps[] = {
+            {1000000, "+1m"}, {500000, "+500k"}, {100000, "+100k"}, {10000, "+10k"}, {1000, "+1k"}, {100, "+100"},
+        };
+        for (const Step& s : steps)
+        {
+            if (n > s.above)
+                return s.text;
+        }
+        return std::to_string(n);
     }
 
     bool ReadWholeFile(const char* path, std::string& out)
@@ -108,6 +134,16 @@ namespace
                 if (p.size() >= 10)
                     f.server_name = p[9];
                 data.friends.push_back(f);
+            }
+            else if (tag == "srv" && p.size() >= 2)
+            {
+                data.my_server_ip = p[1];
+                if (p.size() >= 3)
+                    data.my_server_name = p[2];
+            }
+            else if (tag == "gseq" && p.size() >= 2)
+            {
+                data.group_seq = ToInt64(p[1]);
             }
             else if (tag == "gid" && p.size() >= 2)
             {
@@ -432,6 +468,7 @@ public:
             list_->AddColumnHeader(3, "Map", "Map", 100);
             list_->AddColumnHeader(4, "Players", "Players", 60);
             list_->SetEmptyListText("You have no friends yet. Use the Add Friend tab.");
+            invite_btn_ = new vgui2::Button(this, "InviteButton", "Invite to Server", this, "invite");
             button1_ = new vgui2::Button(this, "JoinButton", "Join Server", this, "join");
             button2_ = new vgui2::Button(this, "RemoveButton", "Remove", this, "remove");
         }
@@ -485,6 +522,7 @@ public:
                 kv->SetString("Players", players.c_str());
                 kv->SetString("id", f.id.c_str());
                 kv->SetString("ip", f.online ? f.ip.c_str() : "");
+                kv->SetString("online", f.online ? "1" : "0");
                 int item = list_->AddItem(kv, 0, false, false);
                 if (f.id == selected)
                     selected_item = item;
@@ -632,6 +670,19 @@ public:
         {
             dialog_->JoinServer(SelectedField("ip"));
         }
+        else if (cmd == "invite")
+        {
+            const std::string id = SelectedId();
+            if (id.empty())
+                return;
+            if (dialog_->Data().my_server_ip.empty())
+            {
+                dialog_->SetStatus("Join a server first, then you can invite your friends.");
+                return;
+            }
+            dialog_->SendCommand("invite", id.c_str());
+            dialog_->SetStatus("Sending invite...");
+        }
         else if (cmd == "remove")
         {
             const std::string id = SelectedId();
@@ -686,6 +737,8 @@ public:
         {
             button1_->SetEnabled(!SelectedField("ip").empty());
             button2_->SetEnabled(has_selection);
+            // grey unless you are on a server and the selected friend is online
+            invite_btn_->SetEnabled(has_selection && SelectedField("online") == "1" && !dialog_->Data().my_server_ip.empty());
         }
         else
         {
@@ -733,6 +786,14 @@ protected:
         }
 
         list_->SetBounds(8, 8, w - 16, h - 52);
+        if (kind_ == kFriends && invite_btn_)
+        {
+            // Invite to Server | Join Server | Remove
+            invite_btn_->SetBounds(8, h - 36, 130, 26);
+            button1_->SetBounds(146, h - 36, 120, 26);
+            button2_->SetBounds(274, h - 36, 120, 26);
+            return;
+        }
         button1_->SetBounds(8, h - 36, 120, 26);
         if (button2_)
             button2_->SetBounds(136, h - 36, 120, 26);
@@ -754,6 +815,7 @@ private:
     vgui2::ListPanel* list_;
     vgui2::Button* button1_;
     vgui2::Button* button2_;
+    vgui2::Button* invite_btn_ = nullptr;
     vgui2::TextEntry* entry_;
     vgui2::TextEntry* id_box_;
     vgui2::Label* label1_;
@@ -787,7 +849,7 @@ CFriendsDialog::CFriendsDialog(vgui2::Panel* parent)
     page_pending_ = new CFriendsPage(this, CFriendsPage::kPending);
 
     sheet_ = new vgui2::PropertySheet(this, "FriendsTabs");
-    sheet_->SetTabWidth(100);
+    sheet_->SetTabWidth(124);   // room for "Group Chat (+100)"
     sheet_->AddPage(page_friends_, "Friends List");
     sheet_->AddPage(page_group_, "Group Chat");
     sheet_->AddPage(page_add_, "Add Friend");
@@ -819,6 +881,96 @@ void CFriendsDialog::OnThink()
         next_poll_ = now + std::chrono::milliseconds(700);
         PollData();
     }
+
+    // the launcher must know when the Group Chat tab is on screen, so it does not pop up what you already see
+    const bool group_open = IsGroupTabActive();
+    if (group_open != ui_group_open_ || (group_open && now >= next_ui_write_))
+    {
+        ui_group_open_ = group_open;
+        next_ui_write_ = now + std::chrono::seconds(1);
+        WriteUiState(group_open);
+    }
+
+    UpdateTabTitles();
+}
+
+bool CFriendsDialog::IsGroupTabActive()
+{
+    return IsVisible() && sheet_ && sheet_->GetActivePage() == static_cast<vgui2::Panel*>(page_group_);
+}
+
+void CFriendsDialog::WriteUiState(bool group_open)
+{
+    std::ofstream f(kUiFile, std::ios::binary | std::ios::trunc);
+    if (!f)
+        return;
+    f << "group_tab=" << (group_open ? 1 : 0) << '\n';
+}
+
+void CFriendsDialog::OnClose()
+{
+    ui_group_open_ = false;
+    WriteUiState(false);
+    BaseClass::OnClose();
+}
+
+// messages that arrived while you were not looking at the Group Chat tab
+void CFriendsDialog::UpdateGroupUnread()
+{
+    if (data_.group_id.empty())
+    {
+        group_seen_gid_.clear();
+        group_seen_seq_ = -1;
+        group_unread_ = 0;
+        return;
+    }
+
+    if (group_seen_gid_ != data_.group_id)
+    {
+        // new group: its history does not count as unread
+        group_seen_gid_ = data_.group_id;
+        group_seen_seq_ = data_.group_seq;
+    }
+
+    if (IsGroupTabActive() || group_seen_seq_ < 0)
+        group_seen_seq_ = data_.group_seq;
+
+    group_unread_ = static_cast<int>(std::max<long long>(0, data_.group_seq - group_seen_seq_));
+}
+
+void CFriendsDialog::UpdateTabTitles()
+{
+    UpdateGroupUnread();
+
+    // tab index = AddPage order: Friends List, Group Chat, Add Friend, Invites, Pending
+    const int counts[5] = {
+        static_cast<int>(data_.friends.size()),
+        group_unread_,
+        0,
+        static_cast<int>(data_.incoming.size()),
+        static_cast<int>(data_.outgoing.size()),
+    };
+    static const char* const names[5] = {"Friends List", "Group Chat", "Add Friend", "Invites", "Pending"};
+
+    bool changed = false;
+    for (int i = 0; i < 5; i++)
+    {
+        if (counts[i] == tab_counts_[i])
+            continue;
+        tab_counts_[i] = counts[i];
+        changed = true;
+
+        std::string title = names[i];
+        if (i != 2 && counts[i] > 0)
+            title += " (" + FormatCount(counts[i]) + ")";
+
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%s", title.c_str());
+        sheet_->SetTabTitle(i, buf);
+    }
+
+    if (changed)
+        sheet_->InvalidateLayout();   // tabs change width with the text
 }
 
 void CFriendsDialog::PollData()

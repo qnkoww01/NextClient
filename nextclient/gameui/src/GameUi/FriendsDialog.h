@@ -65,6 +65,9 @@ struct FriendsData
     bool group_owner = false;             // I own the group
     std::vector<GroupMember> group_members;
     std::vector<GroupMsg> group_msgs;
+    long long group_seq = 0;              // number of the newest group message (for the unread counter)
+    std::string my_server_ip;             // server I am on right now, empty in the menu ("Invite to Server")
+    std::string my_server_name;
 };
 
 class CFriendsPage;
@@ -93,9 +96,15 @@ public:
 
 protected:
     void PerformLayout() override;
+    void OnClose() override;
 
 private:
     void PollData();
+    void UpdateTabTitles();
+    void UpdateGroupUnread();
+    bool IsGroupTabActive();
+    // tells CyberLauncher whether the Group Chat tab is on screen (no popups for messages you can already see)
+    void WriteUiState(bool group_open);
 
     vgui2::PropertySheet* sheet_;
     vgui2::Label* status_label_;
@@ -109,6 +118,14 @@ private:
     std::string last_raw_;
     std::string last_launcher_status_;
     std::chrono::steady_clock::time_point next_poll_{};
+
+    // tab counters: Friends List (N) | Group Chat (N unread) | Invites (N) | Pending (N)
+    int tab_counts_[5] = {-1, -1, -1, -1, -1};
+    int group_unread_ = 0;
+    long long group_seen_seq_ = -1;
+    std::string group_seen_gid_;
+    bool ui_group_open_ = false;
+    std::chrono::steady_clock::time_point next_ui_write_{};
 };
 
 #endif // GAMEUI_FRIENDSDIALOG_H
