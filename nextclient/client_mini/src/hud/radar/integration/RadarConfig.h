@@ -28,6 +28,9 @@ struct RadarConfig
     goldsrc::cvar_t* health_size;
     goldsrc::cvar_t* name_size;
     goldsrc::cvar_t* allies; // 0 forces teammates through the line-of-sight gate
+
+    goldsrc::cvar_t* friends_name_head{}; // cl_friends_name_head: friend nickname above the head
+    goldsrc::cvar_t* friends_name_team{}; // cl_friends_name_team: 1 = only friends of my team
 };
 
 extern RadarConfig g_RadarCfg;

@@ -93,11 +93,11 @@ COptionsSubMultiplayer::COptionsSubMultiplayer(vgui2::Panel *parent) : vgui2::Pr
     vgui2::Button *crosshair = new vgui2::Button(this, "CrosshairSettings", "#GameUI_CrosshairSettingsBtn");
     crosshair->SetCommand("CrosshairSettings");
 
-    vgui2::Button* hud_radar = new vgui2::Button(this, "HudRadar", "#GameUI_HudRadarSettings");
+    vgui2::Button* hud_radar = new vgui2::Button(this, "HudRadar", "HUD Settings");
     hud_radar->SetCommand("HudRadar");
 
     LoadControlSettings("Resource\\OptionsSubMultiplayer.res");
-    hud_radar->SetVisible(false);   // CYBER: the HUD Radar button is not wanted here
+    hud_radar->SetVisible(true);    // CYBER: HUD Settings (radar + Friends Settings)
 }
 
 COptionsSubMultiplayer::~COptionsSubMultiplayer(void)

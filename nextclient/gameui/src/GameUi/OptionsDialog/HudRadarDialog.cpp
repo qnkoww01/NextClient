@@ -130,6 +130,8 @@ namespace
         {"Health", "hud_radar_health"},
         {"Tracks", "hud_radar_tracks"},
         {"BlurBackground", "hud_radar_bg"},
+        {"FriendNameHead", "cl_friends_name_head"},
+        {"FriendNameTeam", "cl_friends_name_team"},
     };
 
     constexpr int CountChecks()
@@ -185,8 +187,8 @@ CHudRadarDialog::CHudRadarDialog(Panel* parent) :
     BaseClass(parent, "CHudRadarDialog")
 {
     m_bLiveApply = false;
-    SetBounds(0, 0, 380, 496);
-    SetTitle("#GameUI_HudRadar_Title", true);
+    SetBounds(0, 0, 380, 584);
+    SetTitle("HUD Settings", true);
     SetSizeable(false);
     SetMoveable(true);
     SetDeleteSelfOnClose(true);
@@ -253,6 +255,8 @@ CHudRadarDialog::CHudRadarDialog(Panel* parent) :
 
     LoadControlSettings("Resource\\HudRadarDialog.res");
     FindCheck("hud_radar_map_shift")->GetTooltip()->SetText("#GameUI_HudRadar_MapShiftTooltip");
+    FindCheck("cl_friends_name_head")->GetTooltip()->SetText("Shows the nickname of your friends above their heads.");
+    FindCheck("cl_friends_name_team")->GetTooltip()->SetText("ON: the name is shown only for friends from your team. OFF: friends from every team (CT / T) get a name.");
 
     m_pMode->SetEditable(false);
     m_pMapMode->SetEditable(false);
@@ -443,6 +447,9 @@ void CHudRadarDialog::UpdateEnabledStates()
     m_pNameSizeText->SetEnabled(named);
 
     radar::MapMode mode = kRadarMapModeDefs[m_pMapMode->GetActiveItem()].mode;
+    CCvarToggleCheckButton* friend_head = FindCheck("cl_friends_name_head");
+    FindCheck("cl_friends_name_team")->SetEnabled(friend_head && friend_head->IsSelected());
+
     FindCheck("hud_radar_map_smoothing")->SetEnabled(mode == radar::MapMode::SliceFlat || mode == radar::MapMode::SliceTextured);
 }
 
@@ -479,7 +486,7 @@ bool CHudRadarDialog::HasChanges() const
 // In a level, edits are already applied live, so Esc must not silently discard them.
 void CHudRadarDialog::ShowCloseConfirm()
 {
-    QueryBox* box = new QueryBox("#GameUI_HudRadar_Title", "#GameUI_HudRadar_ConfirmClose", this);
+    QueryBox* box = new QueryBox("HUD Settings", "#GameUI_HudRadar_ConfirmClose", this);
     box->SetOKButtonText("#GameUI_HudRadar_ApplyChanges");
     box->SetCancelButtonText("#GameUI_HudRadar_Discard");
     box->SetOKCommand(new KeyValues("Command", "command", "ConfirmApply"));

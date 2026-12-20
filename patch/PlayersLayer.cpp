@@ -1163,6 +1163,15 @@ void PlayersLayer::DrawFriendHeadNames(const RadarFrame& frame, std::span<const 
         return;
     }
 
+    // Friends Settings: "Show Friends Name above Head" (cl_friends_name_head).
+    if (g_RadarCfg.friends_name_head && g_RadarCfg.friends_name_head->value == 0.0f)
+    {
+        return;
+    }
+    // "Show Friends Name on Team" (cl_friends_name_team, default ON): only friends of my team get a name;
+    // OFF: every friend the radar resolved gets one, whatever his team is.
+    const bool team_only = !g_RadarCfg.friends_name_team || g_RadarCfg.friends_name_team->value != 0.0f;
+
     // Only players the radar itself resolved this frame are in `jobs`: teammates it reveals,
     // and enemies only while they are actually visible. The name never shows more than the radar does.
     bool any = std::ranges::any_of(jobs, [](const PlayerJob& job) { return job.is_friend && !job.is_self && job.live; });
@@ -1212,6 +1221,15 @@ void PlayersLayer::DrawFriendHeadNames(const RadarFrame& frame, std::span<const 
         if (!ent || !ent->player)
         {
             continue;
+        }
+
+        if (team_only)
+        {
+            RadarTeam friend_team = RadarTeam_From(client()->g_PlayerExtraInfo[job.index].teamnumber);
+            if (friend_team != frame.ctx.highlight_team)
+            {
+                continue;
+            }
         }
 
         // ent->origin is the interpolated render position, so the name glides with the model.

@@ -290,7 +290,7 @@
 		"visible"		"1"
 		"enabled"		"1"
 		"tabPosition"		"10"
-		"labelText"		"#GameUI_HudRadarSettings"
+		"labelText"		"HUD Settings"
 		"textAlignment"		"west"
 		"textinsetx"		"6"
 		"command"		"HudRadar"

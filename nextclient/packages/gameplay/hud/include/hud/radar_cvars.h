@@ -62,6 +62,10 @@ namespace radar
         {"hud_radar_name_size", "0.8", 0.6f, 2.0f, goldsrc::FCVAR_ARCHIVE},
         // 1: show the teammates the server reveals, 0: gate teammates by line of sight like enemies.
         {"hud_radar_allies", "1", 0.0f, 1.0f, goldsrc::FCVAR_ARCHIVE},
+        // Friends Settings (HUD Settings dialog). 1: show a friend's nickname above his head.
+        {"cl_friends_name_head", "1", 0.0f, 1.0f, goldsrc::FCVAR_ARCHIVE},
+        // 1: the nickname is shown only for friends on your team, 0: for friends of every team.
+        {"cl_friends_name_team", "1", 0.0f, 1.0f, goldsrc::FCVAR_ARCHIVE},
     };
 
     constexpr cvars::CvarDefinition FindCvar(std::string_view name)

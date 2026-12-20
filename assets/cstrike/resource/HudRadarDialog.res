@@ -7,11 +7,11 @@
 		"xpos"			"0"
 		"ypos"			"0"
 		"wide"			"380"
-		"tall"			"496"
+		"tall"			"584"
 		"visible"		"1"
 		"enabled"		"1"
 		"settitlebarvisible"	"1"
-		"title"			"#GameUI_HudRadar_Title"
+		"title"			"HUD Settings"
 	}
 
 	"LabelAppearance"
@@ -325,12 +325,53 @@
 		"tall"			"2"
 	}
 
+	"LabelFriends"
+	{
+		"ControlName"		"Label"
+		"fieldName"		"LabelFriends"
+		"xpos"			"20"
+		"ypos"			"446"
+		"wide"			"200"
+		"tall"			"20"
+		"labelText"		"Friends Settings"
+	}
+	"FriendNameHead"
+	{
+		"ControlName"		"CCvarToggleCheckButton"
+		"fieldName"		"FriendNameHead"
+		"xpos"			"20"
+		"ypos"			"472"
+		"wide"			"340"
+		"tall"			"22"
+		"labelText"		"Show Friends Name above Head"
+	}
+	"FriendNameTeam"
+	{
+		"ControlName"		"CCvarToggleCheckButton"
+		"fieldName"		"FriendNameTeam"
+		"xpos"			"20"
+		"ypos"			"497"
+		"wide"			"340"
+		"tall"			"22"
+		"labelText"		"Show Friends Name on Team"
+	}
+
+	"Divider3"
+	{
+		"ControlName"		"Divider"
+		"fieldName"		"Divider3"
+		"xpos"			"8"
+		"ypos"			"526"
+		"wide"			"364"
+		"tall"			"2"
+	}
+
 	"Defaults"
 	{
 		"ControlName"		"Button"
 		"fieldName"		"Defaults"
 		"xpos"			"20"
-		"ypos"			"451"
+		"ypos"			"539"
 		"wide"			"100"
 		"tall"			"24"
 		"labelText"		"#GameUI_HudRadar_Defaults"
@@ -341,7 +382,7 @@
 		"ControlName"		"Button"
 		"fieldName"		"OK"
 		"xpos"			"150"
-		"ypos"			"451"
+		"ypos"			"539"
 		"wide"			"70"
 		"tall"			"24"
 		"labelText"		"#GameUI_OK"
@@ -352,7 +393,7 @@
 		"ControlName"		"Button"
 		"fieldName"		"Cancel"
 		"xpos"			"225"
-		"ypos"			"451"
+		"ypos"			"539"
 		"wide"			"70"
 		"tall"			"24"
 		"labelText"		"#GameUI_Cancel"
@@ -363,7 +404,7 @@
 		"ControlName"		"Button"
 		"fieldName"		"Apply"
 		"xpos"			"300"
-		"ypos"			"451"
+		"ypos"			"539"
 		"wide"			"70"
 		"tall"			"24"
 		"labelText"		"#GameUI_Apply"

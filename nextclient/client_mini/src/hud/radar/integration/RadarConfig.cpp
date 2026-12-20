@@ -43,6 +43,8 @@ void RadarConfig_Init()
     g_RadarCfg.health_size = RegisterCvar("hud_radar_health_size");
     g_RadarCfg.name_size = RegisterCvar("hud_radar_name_size");
     g_RadarCfg.allies = RegisterCvar("hud_radar_allies");
+    g_RadarCfg.friends_name_head = RegisterCvar("cl_friends_name_head");
+    g_RadarCfg.friends_name_team = RegisterCvar("cl_friends_name_team");
 }
 
 bool RadarConfig_IsAdvancedSelected()
