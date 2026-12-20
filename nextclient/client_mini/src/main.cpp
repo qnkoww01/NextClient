@@ -144,10 +144,26 @@ namespace cyber_net
 static void CyberStatePost(double)
 {
     static std::chrono::steady_clock::time_point next_write{};
+    static std::string last_name;
     const auto now = std::chrono::steady_clock::now();
     auto* net = reinterpret_cast<cyber_net::net_api_t*>(gEngfuncs.pNetAPI);
-    if (now < next_write || !net)
+    if (!net)
         return;
+
+    // Current in-game nickname = cvar "name". It changes the moment Options -> Apply is pressed
+    // (config.cfg is only written on exit), so a change forces an immediate write of the state file.
+    std::string cur_name;
+    if (goldsrc::cvar_t* name_cvar = g_engfuncs.pfnCVarGetPointer("name"))
+        if (name_cvar->string)
+            cur_name = name_cvar->string;
+    for (char& c : cur_name)
+        if (c == '\r' || c == '\n')
+            c = ' ';
+    const bool name_changed = cur_name != last_name;
+
+    if (now < next_write && !name_changed)
+        return;
+    last_name = cur_name;
     next_write = now + std::chrono::seconds(2);
 
     cyber_net::net_status_t status{};
@@ -182,8 +198,8 @@ static void CyberStatePost(double)
 
     if (FILE* f = std::fopen("cstrike/cyber_state.txt", "w"))
     {
-        std::fprintf(f, "connected=%d\nip=%s\nmap=%s\nplayers=%d\nmax=%d\n",
-                     status.connected ? 1 : 0, ip ? ip : "", map_name.c_str(), players, max_players);
+        std::fprintf(f, "connected=%d\nip=%s\nmap=%s\nplayers=%d\nmax=%d\nname=%s\n",
+                     status.connected ? 1 : 0, ip ? ip : "", map_name.c_str(), players, max_players, cur_name.c_str());
         std::fclose(f);
     }
 }
