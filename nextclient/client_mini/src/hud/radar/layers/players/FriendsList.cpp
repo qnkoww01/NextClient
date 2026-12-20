@@ -33,18 +33,33 @@ namespace
 
 std::string FriendsList::Normalize(const std::string& s)
 {
-    std::string r = s;
-    while (!r.empty() && std::isspace(static_cast<unsigned char>(r.back())))
-        r.pop_back();
-    size_t b = 0;
-    while (b < r.size() && std::isspace(static_cast<unsigned char>(r[b])))
-        b++;
-    r.erase(0, b);
-    // ASCII-only lowercase: UTF-8 bytes above 0x7F stay untouched.
-    for (char& c : r)
+    // Same rules friends.js applies to a nickname (cleanNick): control characters are dropped,
+    // runs of spaces collapse to one, both ends are trimmed. Applied to the game name too,
+    // so "A  B " in the game still matches "A B" stored on the server. Then ASCII lowercase
+    // (UTF-8 bytes above 0x7F stay untouched).
+    std::string r;
+    r.reserve(s.size());
+    bool pending_space = false;
+    for (unsigned char uc : s)
     {
+        if (uc < 0x20 && uc != ' ')
+            continue; // control char (tab, newline, ...)
+        if (uc == 0x7F)
+            continue;
+        if (uc == ' ')
+        {
+            pending_space = !r.empty();
+            continue;
+        }
+        if (pending_space)
+        {
+            r.push_back(' ');
+            pending_space = false;
+        }
+        char c = static_cast<char>(uc);
         if (c >= 'A' && c <= 'Z')
             c = static_cast<char>(c - 'A' + 'a');
+        r.push_back(c);
     }
     return r;
 }
