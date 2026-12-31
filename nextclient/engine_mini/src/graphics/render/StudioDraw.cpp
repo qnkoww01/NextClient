@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <glad/glad.h>
-#include <goldsrc/event_api.h>
-#include <goldsrc/pmove.h>
 
 #include "engine.h"
 #include "common/cvar.h"
@@ -15,33 +13,6 @@
 
 namespace render
 {
-    namespace
-    {
-        bool TraceShadowGround(const float* origin, float& z)
-        {
-            goldsrc::event_api_s* events = gEngfuncs.pEventAPI;
-            if (events == nullptr || gEngfuncs.pfnGetCvarFloat("cyber_shadows") == 0.0f)
-            {
-                return false;
-            }
-
-            float start[3] = {origin[0], origin[1], origin[2]};
-            float end[3] = {origin[0], origin[1], origin[2] - 512.0f};
-            goldsrc::pmtrace_t trace{};
-
-            events->EV_SetTraceHull(2);                       // point hull
-            events->EV_PlayerTrace(start, end, 8, -1, &trace); // PM_WORLD_ONLY
-
-            if (trace.startsolid || trace.fraction >= 1.0f)
-            {
-                return false;
-            }
-
-            z = trace.endpos[2] + 0.25f;
-            return true;
-        }
-    } // namespace
-
     bool StudioEngineBindings::is_network_session() const
     {
         return client != nullptr && client->state != goldsrc::ca_disconnected;
@@ -117,7 +88,6 @@ namespace render
         bindings.current_texture = p_currenttexture;
         bindings.linear_gamma = lineargammatable;
         bindings.light_gamma = lightgammatable;
-        bindings.trace_ground = TraceShadowGround;
     }
 
     StudioQueuePause::StudioQueuePause() :

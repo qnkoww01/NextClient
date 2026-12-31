@@ -1,6 +1,8 @@
 #include "main.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -247,6 +249,41 @@ static void HUD_InitPost()
     RadarHooks_PatchHudText();
 }
 
+// The viewer, as of the last V_CalcRefdef
+static float g_ViewOrigin[3];
+static float g_ViewYaw;
+static float g_Sun[3];
+static bool g_ViewDucking;
+static bool g_ViewAlive;
+
+static void DrawGraphics()
+{
+    hud::ShadowBody bodies[hud::kShadowBodies];
+    int count = 0;
+    if (gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f)
+    {
+        count = CollectShadowBodies(bodies, g_ViewOrigin, g_ViewYaw, g_ViewDucking, g_ViewAlive);
+    }
+
+    // The map's own sun, kept low enough to throw the shadow to the side
+    float x = g_Sun[0];
+    float y = g_Sun[1];
+    float z = -std::fabs(g_Sun[2]);
+    float side = std::sqrt(x * x + y * y);
+    if (side < 0.05f)
+    {
+        x = 0.8f;
+        y = 0.6f;
+        side = 1.0f;
+        z = -1.2f;
+    }
+    z = std::clamp(z / side, -1.8f, -0.7f);
+    const float length = std::sqrt(1.0f + z * z);
+    const float sun[3] = {x / side / length, y / side / length, z / length};
+
+    hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"), bodies, count, sun);
+}
+
 static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext next)
 {
     g_GameHud->BeginFrame();
@@ -259,7 +296,7 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
 
     if (gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f)
     {
-        hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"));
+        DrawGraphics();
     }
 
     bool scoped = gHUD->m_iFOV && *gHUD->m_iFOV > 0 && *gHUD->m_iFOV < 90;
@@ -326,6 +363,17 @@ static int HUD_VidInitHandler(HUD_VidInitNext next)
 static void Hook_V_CalcRefdef(goldsrc::ref_params_t* pparams, V_CalcRefdefNext next)
 {
     ViewCalcRefdef(pparams, next);
+
+    std::memcpy(g_ViewOrigin, pparams->simorg, sizeof(g_ViewOrigin));
+    g_ViewYaw = pparams->viewangles[1];
+    g_ViewDucking = pparams->viewheight[2] < 14.0f;
+    g_ViewAlive = pparams->health > 0 && g_iUser1 == 0;
+    if (pparams->movevars != nullptr)
+    {
+        g_Sun[0] = pparams->movevars->skyvec_x;
+        g_Sun[1] = pparams->movevars->skyvec_y;
+        g_Sun[2] = pparams->movevars->skyvec_z;
+    }
 }
 
 static void HUD_UpdateClientDataPost(goldsrc::client_data_t* cdata, float flTime, int result)

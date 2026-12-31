@@ -50,6 +50,67 @@ float ContactShadow(float z)
 
 out vec4 oColor;
 
+// Sun shadows of players, on whatever is behind them: floor, walls, props. All in view space.
+uniform vec3 uSun; // towards the sun
+uniform int uBodies;
+uniform vec4 uCenter[8];
+uniform vec4 uPartA[80];
+uniform vec4 uPartB[80];
+
+// Closest distance between the ray from p towards the sun and the segment a-b
+float RaySegment(vec3 p, vec3 a, vec3 b)
+{
+    vec3 v = b - a;
+    vec3 w = p - a;
+    float vv = max(dot(v, v), 0.001);
+    float uv = dot(uSun, v);
+    float uw = dot(uSun, w);
+    float vw = dot(v, w);
+    float denom = vv - uv * uv;
+    float t = denom > 0.001 ? clamp((vw - uv * uw) / denom, 0.0, 1.0) : 0.0;
+    float s = max(t * uv - uw, 0.0);
+    t = clamp((vw + s * uv) / vv, 0.0, 1.0);
+    return length(w + uSun * s - v * t);
+}
+
+float PointSegment(vec3 p, vec3 a, vec3 b)
+{
+    vec3 v = b - a;
+    float t = clamp(dot(p - a, v) / max(dot(v, v), 0.001), 0.0, 1.0);
+    return length(p - a - v * t);
+}
+
+float SunShadow(vec3 p)
+{
+    float shadow = 0.0;
+    for (int i = 0; i < uBodies; i++)
+    {
+        // Skip bodies the ray cannot reach; 400 units is the longest shadow
+        vec3 to = uCenter[i].xyz - p;
+        float along = clamp(dot(to, uSun), 0.0, 400.0);
+        if (length(to - uSun * along) > uCenter[i].w)
+        {
+            continue;
+        }
+
+        float cover = 0.0;
+        bool own = false;
+        for (int j = i * 10; j < i * 10 + 10; j++)
+        {
+            float radius = uPartA[j].w;
+            // The body does not shade itself
+            own = own || PointSegment(p, uPartA[j].xyz, uPartB[j].xyz) < radius + 2.0;
+            float gap = RaySegment(p, uPartA[j].xyz, uPartB[j].xyz);
+            cover = max(cover, 1.0 - smoothstep(radius * 0.7, radius * 1.3, gap));
+        }
+        if (!own)
+        {
+            shadow = max(shadow, cover * (1.0 - smoothstep(250.0, 400.0, along)));
+        }
+    }
+    return shadow;
+}
+
 vec3 Scene(vec2 offset)
 {
     return texture(uScene, vUv + offset * uPixel).rgb;
@@ -182,6 +243,10 @@ void main()
     {
         float z = Linear(depth);
         color *= ContactShadow(z);
+        if (depth > 0.3 && uBodies > 0)
+        {
+            color *= 1.0 - SunShadow(ViewPos(vUv)) * 0.5;
+        }
     }
 
     oColor = vec4(clamp(color, 0.0, 1.0), 1.0);
@@ -196,6 +261,49 @@ void main()
     GLfloat g_projection[16];
     GLfloat g_modelview[16];
     bool g_view_captured = false;
+
+    // World to camera; w = 0 for directions
+    void ToView(const float* in, float w, float* out)
+    {
+        for (int row = 0; row < 3; row++)
+        {
+            out[row] = g_modelview[row] * in[0] + g_modelview[4 + row] * in[1] + g_modelview[8 + row] * in[2] + g_modelview[12 + row] * w;
+        }
+    }
+
+    void UploadShadows(const hud::ShadowBody* bodies, int count, const float* sun)
+    {
+        static float a[hud::kShadowBodies * hud::kShadowParts][4];
+        static float b[hud::kShadowBodies * hud::kShadowParts][4];
+        static float center[hud::kShadowBodies][4];
+
+        for (int i = 0; i < count; i++)
+        {
+            ToView(bodies[i].center, 1.0f, center[i]);
+            center[i][3] = bodies[i].center[3];
+            for (int j = 0; j < hud::kShadowParts; j++)
+            {
+                const int k = i * hud::kShadowParts + j;
+                ToView(bodies[i].a[j], 1.0f, a[k]);
+                ToView(bodies[i].b[j], 1.0f, b[k]);
+                a[k][3] = bodies[i].a[j][3];
+                b[k][3] = 0.0f;
+            }
+        }
+
+        const float back[3] = {-sun[0], -sun[1], -sun[2]};
+        float view_sun[3];
+        ToView(back, 0.0f, view_sun);
+
+        glUniform3fv(glGetUniformLocation(g_program, "uSun"), 1, view_sun);
+        glUniform1i(glGetUniformLocation(g_program, "uBodies"), count);
+        if (count > 0)
+        {
+            glUniform4fv(glGetUniformLocation(g_program, "uCenter"), count, &center[0][0]);
+            glUniform4fv(glGetUniformLocation(g_program, "uPartA"), count * hud::kShadowParts, &a[0][0]);
+            glUniform4fv(glGetUniformLocation(g_program, "uPartB"), count * hud::kShadowParts, &b[0][0]);
+        }
+    }
 
     bool EnsureResources()
     {
@@ -228,7 +336,7 @@ void hud::CaptureView()
     g_view_captured = true;
 }
 
-void hud::DrawPostFx(float floor_gloss)
+void hud::DrawPostFx(float floor_gloss, const ShadowBody* bodies, int body_count, const float* sun)
 {
     if (!EnsureResources())
     {
@@ -289,6 +397,7 @@ void hud::DrawPostFx(float floor_gloss)
     glUniformMatrix4fv(glGetUniformLocation(g_program, "uProjection"), 1, GL_FALSE, g_projection);
     glUniform3f(glGetUniformLocation(g_program, "uUp"), g_modelview[8], g_modelview[9], g_modelview[10]);
     glUniform1f(glGetUniformLocation(g_program, "uFloor"), g_view_captured ? floor_gloss : 0.0f);
+    UploadShadows(bodies, g_view_captured ? body_count : 0, sun);
     g_view_captured = false;
 
     glBegin(GL_TRIANGLES);
