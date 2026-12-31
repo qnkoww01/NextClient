@@ -306,10 +306,5 @@ int StudioDrawPlayer(int flags, goldsrc::entity_state_t* pplayer)
         return result;
     }
 
-    const int result = g_OriginalStudio.StudioDrawPlayer(flags, pplayer);
-    if (result != 0 && (flags & goldsrc::STUDIO_RENDER) != 0 && pplayer != nullptr)
-    {
-        CapturePose(pplayer->number);
-    }
-    return result;
+    return g_OriginalStudio.StudioDrawPlayer(flags, pplayer);
 }
