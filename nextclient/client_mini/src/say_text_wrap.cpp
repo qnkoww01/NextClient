@@ -5,10 +5,17 @@
 #include <vector>
 
 #include <goldsrc/engine/video.h>
+#include <vgui/ISurfaceNext.h>
 
 #include "main.h"
 #include "chat_wrap.h"
 #include "say_text_line.h"
+#include "hud/vgui_surface.h"
+
+// windows.h turns the name into CreateFontA/W
+#ifdef CreateFont
+#undef CreateFont
+#endif
 
 namespace
 {
@@ -19,6 +26,40 @@ namespace
     SayTextLine* SayTextLines()
     {
         return static_cast<SayTextLine*>(client()->g_sayTextLine);
+    }
+
+    // CHudVGUI2Print::m_hFont in the Steam client.dll
+    constexpr int kPrintFontOffset = 0x14;
+
+    // Gives the chat its own bold font. The scheme fonts stay untouched.
+    void UseChatFont()
+    {
+#ifdef _WIN32
+        static vgui2::HFont font = 0;
+        static int font_screen_height = 0;
+
+        vgui2::ISurface* surface = hud::FindVguiSurface(*eng()).surface;
+        if (!surface || !gHUD->m_VGUI2Print)
+        {
+            return;
+        }
+
+        int screen_height = static_cast<int>(eng()->vid->height);
+        if (!font || font_screen_height != screen_height)
+        {
+            int tall = screen_height / 50 > 15 ? screen_height / 50 : 15;
+            vgui2::HFont created = surface->CreateFont();
+            int flags = vgui2::ISurface::FONTFLAG_ANTIALIAS | vgui2::ISurface::FONTFLAG_DROPSHADOW;
+            if (!surface->AddGlyphSetToFont(created, "Verdana", tall, 900, 0, 0, flags, 0, 0))
+            {
+                return;
+            }
+            font = created;
+            font_screen_height = screen_height;
+        }
+
+        *reinterpret_cast<vgui2::HFont*>(reinterpret_cast<char*>(gHUD->m_VGUI2Print) + kPrintFontOffset) = font;
+#endif
     }
 
     int CharWidth(wchar_t c)
@@ -47,6 +88,9 @@ namespace
     void WrapLine(int line)
     {
         SayTextLine* lines = SayTextLines();
+
+        // Before measuring, so the wrapping and the line spacing fit this font
+        UseChatFont();
 
         // CHudSayText::Draw spaces the lines by line_height, and nothing else sets it
         int line_width = 0;

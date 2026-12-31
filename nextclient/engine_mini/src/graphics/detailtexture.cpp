@@ -55,6 +55,9 @@ static GLint lastDetTex = -1;
 static float lastDetSScale = 1.0f;
 static float lastDetTScale = 1.0f;
 
+// Used for every surface the map's _detail.txt does not name: gfx/detail/ncl_auto.tga
+static DetailMap g_autoDetail{"", "detail/ncl_auto", 5.0f, 5.0f};
+
 void DT_LoadDetailTexture(const char* diffuseName, int diffuseId)
 {
     if (!detTexSupported)
@@ -69,12 +72,14 @@ void DT_LoadDetailTexture(const char* diffuseName, int diffuseId)
     }
 
     auto detailIt = g_diffuseNameToDetailMap.find(diffuseName);
-    if (detailIt == g_diffuseNameToDetailMap.end())
+    // Water, see-through and sky textures stay clean
+    if (detailIt == g_diffuseNameToDetailMap.end() &&
+        (diffuseName[0] == '!' || diffuseName[0] == '{' || std::string_view(diffuseName).starts_with("sky")))
     {
         return;
     }
 
-    DetailMap* detail = detailIt->second;
+    DetailMap* detail = detailIt == g_diffuseNameToDetailMap.end() ? &g_autoDetail : detailIt->second;
     const std::string& detailName = detail->_detailName;
 
     if (g_detailLoadFailedMap.find(detailName) != g_detailLoadFailedMap.end())
