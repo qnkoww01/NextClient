@@ -4,6 +4,10 @@
 
 in vec2 vUv;
 in vec3 vColor;
+in vec3 vViewPos;
+in vec3 vViewNormal;
+in float vSkyFacing;
+in float vLit;
 
 uniform sampler2D uTexture;
 
@@ -29,5 +33,20 @@ void main()
     float blend = uBlend;
 #endif
 
-    oColor = Studio_ApplyFog(vec4(texel.rgb * vColor, texel.a * blend));
+    vec3 color = texel.rgb * vColor;
+
+    if (vLit > 0.5)
+    {
+        vec3 normal = normalize(vViewNormal);
+        float facing = abs(dot(normal, normalize(-vViewPos)));
+
+        // Surfaces facing the sky are brighter, those facing the floor are in shade
+        color *= mix(0.72, 1.18, clamp(vSkyFacing * 0.5 + 0.5, 0.0, 1.0));
+
+        // Soft shading towards the silhouette, then a thin rim light on its edge
+        color *= mix(0.82, 1.0, facing);
+        color += vColor * pow(1.0 - facing, 4.0) * 0.25;
+    }
+
+    oColor = Studio_ApplyFog(vec4(color, texel.a * blend));
 }

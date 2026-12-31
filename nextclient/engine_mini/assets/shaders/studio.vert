@@ -77,6 +77,11 @@ uniform vec3 uViewRight;
 out vec2 vUv;
 out vec3 vColor;
 out float vFogDepth;
+// For the per pixel light in studio_legacy.frag
+out vec3 vViewPos;
+out vec3 vViewNormal;
+out float vSkyFacing;
+out float vLit;
 #ifdef STUDIO_RIGID_INSTANCING
 flat out float vInstanceBlend;
 #endif
@@ -202,6 +207,10 @@ void main()
         vUv = vec2(0.0);
         vColor = vec3(0.0);
         vFogDepth = 0.0;
+        vViewPos = vec3(0.0);
+        vViewNormal = vec3(0.0);
+        vSkyFacing = 0.0;
+        vLit = 0.0;
         gl_Position = vec4(2.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -276,6 +285,12 @@ void main()
 
     vUv = texel * uTexelScale;
     vFogDepth = abs((gl_ModelViewMatrix * vec4(world_position, 1.0)).z);
+
+    vViewPos = (gl_ModelViewMatrix * vec4(world_position, 1.0)).xyz;
+    vViewNormal = mat3(gl_ModelViewMatrix) * world_normal;
+    vSkyFacing = world_normal.z;
+    // Glow shell, additive and fullbright keep their stock look
+    vLit = uShadeMode == kShadeGlowShell || uShadeMode == kShadeAdditive || uShadeMode == kShadeFullbright ? 0.0 : 1.0;
 
     gl_Position = Studio_Project(world_position);
 }
