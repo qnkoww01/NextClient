@@ -22,6 +22,7 @@ endif ()
 add_library(${PROJECT_NAME} SHARED
         src/hlsdk.h
         src/main.cpp
+        src/crash_log.cpp
 
         src/main.h
         src/view.cpp

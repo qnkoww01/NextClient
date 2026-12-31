@@ -521,7 +521,7 @@ public:
         g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
         g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
         g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
-        g_Unsub.emplace_back(client_data->HUD_DrawNormalTriangles += hud::CaptureView);
+        g_Unsub.emplace_back(eng()->ClientDLL_DrawNormalTriangles += hud::CaptureView);
         g_Unsub.emplace_back(client_data->HUD_Redraw |= HUD_RedrawHandler);
         g_Unsub.emplace_back(client_data->HUD_UpdateClientData += HUD_UpdateClientDataPost);
         g_Unsub.emplace_back(client_data->V_CalcRefdef |= Hook_V_CalcRefdef);
