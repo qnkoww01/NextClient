@@ -228,6 +228,7 @@ static void HUD_InitPost()
     gEngfuncs.pfnAddCommand("cyber_friends", CyberFriendsCmd);
     gEngfuncs.pfnRegisterVariable("ncl_postfx", "1", 1 /* FCVAR_ARCHIVE */);
 
+    gEngfuncs.pfnRegisterVariable("cyber_floor", "1", 1 /* FCVAR_ARCHIVE */);
     gEngfuncs.pfnRegisterVariable("cyber_shadows", "1", 1 /* FCVAR_ARCHIVE */);
 
     ViewInit();
@@ -258,7 +259,7 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
 
     if (gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f)
     {
-        hud::DrawPostFx();
+        hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"));
     }
 
     bool scoped = gHUD->m_iFOV && *gHUD->m_iFOV > 0 && *gHUD->m_iFOV < 90;
@@ -484,6 +485,7 @@ public:
         g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
         g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
         g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
+        g_Unsub.emplace_back(client_data->HUD_DrawNormalTriangles += hud::CaptureView);
         g_Unsub.emplace_back(client_data->HUD_Redraw |= HUD_RedrawHandler);
         g_Unsub.emplace_back(client_data->HUD_UpdateClientData += HUD_UpdateClientDataPost);
         g_Unsub.emplace_back(client_data->V_CalcRefdef |= Hook_V_CalcRefdef);
