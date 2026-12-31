@@ -228,6 +228,8 @@ static void HUD_InitPost()
     gEngfuncs.pfnAddCommand("cyber_friends", CyberFriendsCmd);
     gEngfuncs.pfnRegisterVariable("ncl_postfx", "1", 1 /* FCVAR_ARCHIVE */);
 
+    gEngfuncs.pfnRegisterVariable("cyber_shadows", "1", 1 /* FCVAR_ARCHIVE */);
+
     ViewInit();
     FovInit();
     InspectInit();

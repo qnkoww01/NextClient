@@ -999,6 +999,9 @@ namespace render
                 pending_.lighting = lighting;
                 pending_.flipped = IsFlippedViewModel(entity, view);
                 pending_.blend = view.blend;
+                pending_.shadow = preview == nullptr && entity != nullptr && entity->player && !glow_shell &&
+                                  rendermode == goldsrc::kRenderNormal && engine_.trace_ground != nullptr &&
+                                  engine_.trace_ground(entity->origin, pending_.shadow_z);
                 pending_.glow_scale = GlowShellScale(entity);
                 pending_.bone_scale = (preview != nullptr ? preview->scale : 1.0f);
                 pending_.effect_time = static_cast<float>(preview != nullptr ? preview->time : view.time);

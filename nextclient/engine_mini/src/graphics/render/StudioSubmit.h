@@ -107,6 +107,9 @@ namespace render
         std::optional<unsigned int> bound_texture_;
         std::vector<GLsizei> counts_;
         std::vector<const void*> offsets_;
+        void* shadow_context_{};
+        GLuint shadow_program_{};
+        bool clear_shadow_stencil_{};
 
     public:
         StudioGlSubmission(
@@ -133,6 +136,7 @@ namespace render
 
     private:
         void ResetStateCache();
+        void DrawShadow(const StudioDrawPacket& packet, const GLsizei* counts, const void* const* offsets, GLsizei draws);
         void DrawPacket(const StudioDrawPacket& packet, size_t instances);
         bool IsRigidEligible(const StudioDrawPacket& packet) const;
         void BindInstances(const StudioDrawPacket& packet, size_t first);

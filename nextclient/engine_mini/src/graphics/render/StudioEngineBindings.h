@@ -48,6 +48,8 @@ namespace render
         goldsrc::cvar_t* right_hand{};
         goldsrc::cvar_t* shell_frequency{};
         bool controls_resolved{};
+        // Height of the floor under a point; null or false means no shadow
+        bool (*trace_ground)(const float* origin, float& z){};
 
         bool is_network_session() const;
         StudioViewInputs CaptureView();

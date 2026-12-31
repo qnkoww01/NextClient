@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <vector>
 
+#include <ncl_gl/context.h>
 #include <ncl_gl/program.h>
 #include <ncl_material/ProgramManifest.h>
 
@@ -22,6 +23,34 @@ namespace render
 {
     namespace
     {
+        const char* kShadowVertex = R"(#version 330 compatibility
+layout(location = 0) in vec3 aPosition;
+layout(location = 3) in uvec3 aBones;
+layout(std140) uniform Bones
+{
+    vec4 uBones[384];
+};
+uniform vec3 uLight;
+uniform float uGround;
+void main()
+{
+    uint b = aBones.x * 3u;
+    vec4 p = vec4(aPosition, 1.0);
+    vec3 world = vec3(dot(uBones[b], p), dot(uBones[b + 1u], p), dot(uBones[b + 2u], p));
+    world -= uLight * ((world.z - uGround) / uLight.z);
+    world.z = uGround;
+    gl_Position = gl_ModelViewProjectionMatrix * vec4(world, 1.0);
+}
+)";
+
+        const char* kShadowFragment = R"(#version 330 compatibility
+out vec4 oColor;
+void main()
+{
+    oColor = vec4(0.0, 0.0, 0.0, 0.45);
+}
+)";
+
         static_assert(kStudioTouchedTextureUnits <= 16);
         constexpr size_t kDrawScratchPadding = 2 * (ScratchAllocator::kAlignment - 1);
 
@@ -308,7 +337,7 @@ namespace render
 
     bool StudioGlSubmission::IsRigidEligible(const StudioDrawPacket& packet) const
     {
-        if (packet.rigid_vao == 0 || packet.rigid_bindings == nullptr || packet.rigid_bindings->program == nullptr ||
+        if (packet.shadow || packet.rigid_vao == 0 || packet.rigid_bindings == nullptr || packet.rigid_bindings->program == nullptr ||
             packet.rigid_bindings->generation != material_runtime_.get_shader_generation() ||
             packet.texture_revision != material_runtime_.get_texture_revision() || packet.meshes.size() != 1 || packet.flipped ||
             !std::isfinite(packet.blend) || packet.bone_scale != 1.0f || packet.glow_scale != 0.0f || packet.light_count != 0 ||
@@ -572,7 +601,64 @@ namespace render
         }
 
         bound_vao_ = 0;
+        clear_shadow_stencil_ = true;
         ResetStateCache();
+    }
+
+    void StudioGlSubmission::DrawShadow(const StudioDrawPacket& packet, const GLsizei* counts, const void* const* offsets, GLsizei draws)
+    {
+        void* context = ncl_gl::CurrentContext();
+        if (context != shadow_context_)
+        {
+            shadow_context_ = context;
+            shadow_program_ = ncl_gl::LinkProgram(kShadowVertex, kShadowFragment, nullptr, 0);
+            if (shadow_program_ != 0)
+            {
+                glUniformBlockBinding(shadow_program_, glGetUniformBlockIndex(shadow_program_, "Bones"), kStudioBonesBinding);
+            }
+        }
+        if (shadow_program_ == 0)
+        {
+            return;
+        }
+
+        // Keep the light steep enough that shadows do not stretch across the map
+        const float* light = packet.lighting.light_vec;
+        const float x = std::clamp(light[0], -0.6f, 0.6f);
+        const float y = std::clamp(light[1], -0.6f, 0.6f);
+
+        // Everything changed here is restored, so the state cache stays valid
+        glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_POLYGON_BIT);
+
+        // One layer of darkness where triangles overlap
+        glStencilMask(0xFF);
+        if (clear_shadow_stencil_)
+        {
+            glClearStencil(0);
+            glClear(GL_STENCIL_BUFFER_BIT);
+            clear_shadow_stencil_ = false;
+        }
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_ALPHA_TEST);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-2.0f, -4.0f);
+
+        glUseProgram(shadow_program_);
+        glUniform3f(glGetUniformLocation(shadow_program_, "uLight"), x, y, -1.0f);
+        glUniform1f(glGetUniformLocation(shadow_program_, "uGround"), packet.shadow_z);
+        glMultiDrawElements(GL_TRIANGLES, counts, GL_UNSIGNED_INT, offsets, draws);
+
+        glPopAttrib();
     }
 
     void StudioGlSubmission::ResetStateCache()
@@ -747,6 +833,16 @@ namespace render
                 counts = counts_;
                 offsets = offsets_;
             }
+        }
+
+        if (packet.shadow && instances == 0 && mesh_count != 0)
+        {
+            for (size_t i = 0; i < mesh_count; ++i)
+            {
+                counts[i] = packet.meshes[i].index_count;
+                offsets[i] = reinterpret_cast<const void*>(packet.meshes[i].index_offset);
+            }
+            DrawShadow(packet, counts.data(), offsets.data(), static_cast<GLsizei>(mesh_count));
         }
 
         // Rebinding at packet boundaries keeps consecutive poses independent on compatibility drivers.

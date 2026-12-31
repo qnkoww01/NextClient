@@ -48,23 +48,6 @@ float ContactShadow(float z)
     return 1.0 - occlusion / 8.0 * 0.6;
 }
 
-// Streaks of light running down from bright sky
-float SkyRays()
-{
-    vec2 toward = (vec2(0.5, 1.15) - vUv) / 24.0;
-    vec2 at = vUv;
-    float light = 0.0;
-    for (int i = 0; i < 24; i++)
-    {
-        at += toward;
-        if (at.y < 1.0 && texture(uDepth, at).r > 0.99999)
-        {
-            float luma = dot(texture(uScene, at).rgb, vec3(0.2126, 0.7152, 0.0722));
-            light += max(luma - 0.55, 0.0) * (1.0 - float(i) / 24.0);
-        }
-    }
-    return light / 12.0;
-}
 out vec4 oColor;
 
 vec3 Scene(vec2 offset)
@@ -85,35 +68,7 @@ void main()
     {
         float z = Linear(depth);
         color *= ContactShadow(z);
-
-        // Haze in the distance
-        float haze = min(1.0 - exp(-max(z - 500.0, 0.0) / 4000.0), 0.3);
-        color = mix(color, vec3(0.62, 0.68, 0.76), haze);
     }
-    color += vec3(1.0, 0.9, 0.7) * SkyRays() * 0.5;
-
-    // Soft bloom around bright areas, two rings of eight samples
-    vec3 bloom = vec3(0.0);
-    for (int i = 0; i < 8; i++)
-    {
-        float a = float(i) * 0.785398;
-        vec2 dir = vec2(cos(a), sin(a));
-        bloom += max(Scene(dir * 4.0) - 0.68, 0.0);
-        bloom += max(Scene(dir * 10.0) - 0.68, 0.0) * 0.6;
-    }
-    color += bloom * 0.09;
-
-    // Warm highlights, cool shadows
-    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color *= mix(vec3(0.95, 0.98, 1.06), vec3(1.05, 1.01, 0.95), smoothstep(0.15, 0.75, luma));
-
-    // Gentle contrast and saturation
-    color = mix(color, color * color * (3.0 - 2.0 * color), 0.18);
-    color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, 1.08);
-
-    // Vignette
-    vec2 d = vUv - 0.5;
-    color *= 1.0 - dot(d, d) * 0.22;
 
     oColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }

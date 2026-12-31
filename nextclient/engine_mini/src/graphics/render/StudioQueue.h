@@ -124,6 +124,9 @@ namespace render
         StudioLighting lighting{};
         bool flipped{};
         float blend{};
+        // Flat shadow of a player, cast on the plane z = shadow_z
+        bool shadow{};
+        float shadow_z{};
         float glow_scale{};
         float bone_scale = 1.0f;
         ncl_math::Vector3 shell_color;

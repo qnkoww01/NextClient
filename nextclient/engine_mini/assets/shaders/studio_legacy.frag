@@ -41,11 +41,10 @@ void main()
         float facing = abs(dot(normal, normalize(-vViewPos)));
 
         // Surfaces facing the sky are brighter, those facing the floor are in shade
-        color *= mix(0.72, 1.18, clamp(vSkyFacing * 0.5 + 0.5, 0.0, 1.0));
+        color *= mix(0.88, 1.05, clamp(vSkyFacing * 0.5 + 0.5, 0.0, 1.0));
 
-        // Soft shading towards the silhouette, then a thin rim light on its edge
+        // Soft shading towards the silhouette, without a rim light
         color *= mix(0.82, 1.0, facing);
-        color += vColor * pow(1.0 - facing, 4.0) * 0.25;
     }
 
     oColor = Studio_ApplyFog(vec4(color, texel.a * blend));
