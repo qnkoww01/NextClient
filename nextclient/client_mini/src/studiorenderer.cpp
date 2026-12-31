@@ -1,6 +1,7 @@
 #include "main.h"
 #include "fov.h"
 #include "inspect.h"
+#include "hud/PostFx.h"
 
 #include <algorithm>
 #include <cmath>
