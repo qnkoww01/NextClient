@@ -4,9 +4,9 @@
 #include "hud/PostFx.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include <ncl_perf/profiler.h>
 
@@ -85,177 +85,93 @@ namespace
         }
     }
 
-    // Head, spine, two arms of two parts and two legs of two parts
-    struct Part
-    {
-        const char* from;
-        const char* to;
-        float radius;
-    };
-
-    constexpr Part kParts[hud::kShadowParts] = {
-        {"Bip01 Head", "Bip01 Head", 5.5f},         {"Bip01 Pelvis", "Bip01 Neck", 7.5f},
-        {"Bip01 L UpperArm", "Bip01 L Forearm", 3.0f}, {"Bip01 L Forearm", "Bip01 L Hand", 2.5f},
-        {"Bip01 R UpperArm", "Bip01 R Forearm", 3.0f}, {"Bip01 R Forearm", "Bip01 R Hand", 2.5f},
-        {"Bip01 L Thigh", "Bip01 L Calf", 4.5f},      {"Bip01 L Calf", "Bip01 L Foot", 3.5f},
-        {"Bip01 R Thigh", "Bip01 R Calf", 4.5f},      {"Bip01 R Calf", "Bip01 R Foot", 3.5f},
-    };
-
-    // The same parts for a standing body without bones: forward, left, height from the origin
-    constexpr float kStanding[hud::kShadowParts][6] = {
-        {0, 0, 29, 0, 0, 30},     {0, 0, 0, 0, 0, 22},       {0, 9, 20, 4, 11, 8},     {4, 11, 8, 14, 3, 12},
-        {0, -9, 20, 4, -11, 8},   {4, -11, 8, 12, -3, 12},   {0, 4, -2, 1, 5, -18},    {1, 5, -18, 0, 5, -34},
-        {0, -4, -2, 1, -5, -18},  {1, -5, -18, 0, -5, -34},
-    };
-
-    struct Pose
-    {
-        hud::ShadowBody body;
-        int frame;
-    };
-
-    Pose g_Poses[33];
-    int g_Frame = 1;
-
-    // Takes the animated skeleton of the player that was just drawn
-    void CapturePose(int player)
+    // Adds the mesh of the player, as posed right now, to this frame's shadow casters
+    void AddShadowMesh(int player)
     {
         goldsrc::cl_entity_t* entity = IEngineStudio.GetCurrentEntity();
-        if (player < 1 || player > 32 || entity == nullptr || entity->model == nullptr)
+        if (player < 1 || player > 32 || entity == nullptr)
         {
             return;
         }
 
-        const goldsrc::studiohdr_t* header = static_cast<goldsrc::studiohdr_t*>(IEngineStudio.Mod_Extradata(entity->model));
+        // The model the player is drawn with, which may differ from entity->model
+        goldsrc::model_t* model = IEngineStudio.SetupPlayerModel(player - 1);
+        if (model == nullptr)
+        {
+            model = entity->model;
+        }
+        if (model == nullptr || model->type != goldsrc::mod_studio)
+        {
+            return;
+        }
+
+        const uint8_t* data = static_cast<const uint8_t*>(IEngineStudio.Mod_Extradata(model));
         const float* bones = reinterpret_cast<const float*>(IEngineStudio.StudioGetBoneTransform());
-        if (header == nullptr || bones == nullptr || header->numbones > 128)
+        if (data == nullptr || bones == nullptr)
         {
             return;
         }
 
-        const goldsrc::mstudiobone_t* names =
-            reinterpret_cast<const goldsrc::mstudiobone_t*>(reinterpret_cast<const uint8_t*>(header) + header->boneindex);
+        const auto* header = reinterpret_cast<const goldsrc::studiohdr_t*>(data);
+        std::vector<float>& out = hud::ShadowCasters();
+        const auto* bodyparts = reinterpret_cast<const goldsrc::mstudiobodyparts_t*>(data + header->bodypartindex);
 
-        const auto find = [&](const char* name, float* out) {
-            for (int i = 0; i < header->numbones; i++)
+        static float world[2048][3];
+        for (int part = 0; part < header->numbodyparts; part++)
+        {
+            const goldsrc::mstudiobodyparts_t& bodypart = bodyparts[part];
+            if (bodypart.nummodels <= 0 || bodypart.base <= 0)
             {
-                if (strcmp(names[i].name, name) == 0)
+                continue;
+            }
+
+            const int index = (std::max(entity->curstate.body, 0) / bodypart.base) % bodypart.nummodels;
+            const auto& submodel = reinterpret_cast<const goldsrc::mstudiomodel_t*>(data + bodypart.modelindex)[index];
+            if (submodel.numverts <= 0 || submodel.numverts > 2048)
+            {
+                continue;
+            }
+
+            const uint8_t* vert_bone = data + submodel.vertinfoindex;
+            const float* local = reinterpret_cast<const float*>(data + submodel.vertindex);
+            for (int i = 0; i < submodel.numverts; i++)
+            {
+                const float* m = bones + vert_bone[i] * 12;
+                const float* v = local + i * 3;
+                for (int row = 0; row < 3; row++)
                 {
-                    for (int row = 0; row < 3; row++)
-                    {
-                        out[row] = bones[i * 12 + row * 4 + 3];
-                    }
-                    return true;
+                    world[i][row] = m[row * 4] * v[0] + m[row * 4 + 1] * v[1] + m[row * 4 + 2] * v[2] + m[row * 4 + 3];
                 }
             }
-            return false;
-        };
 
-        Pose& pose = g_Poses[player];
-        for (int i = 0; i < hud::kShadowParts; i++)
-        {
-            // A model with another skeleton falls back to the standing shape
-            if (!find(kParts[i].from, pose.body.a[i]) || !find(kParts[i].to, pose.body.b[i]))
+            const auto* meshes = reinterpret_cast<const goldsrc::mstudiomesh_t*>(data + submodel.meshindex);
+            for (int mesh = 0; mesh < submodel.nummesh; mesh++)
             {
-                return;
+                const short* commands = reinterpret_cast<const short*>(data + meshes[mesh].triindex);
+                for (int count = *commands++; count != 0; count = *commands++)
+                {
+                    const bool fan = count < 0;
+                    count = fan ? -count : count;
+                    for (int i = 2; i < count; i++)
+                    {
+                        const int corners[3] = {fan ? 0 : i - 2, i - 1, i};
+                        for (int corner : corners)
+                        {
+                            const int vertex = commands[corner * 4];
+                            if (vertex < 0 || vertex >= submodel.numverts)
+                            {
+                                out.resize(out.size() - out.size() % 9);
+                                return;
+                            }
+                            out.insert(out.end(), world[vertex], world[vertex] + 3);
+                        }
+                    }
+                    commands += count * 4;
+                }
             }
-            pose.body.a[i][3] = kParts[i].radius;
-        }
-        pose.frame = g_Frame;
-    }
-
-    void StandingBody(hud::ShadowBody& body, const float* origin, float yaw, bool ducking)
-    {
-        const float angle = yaw * 0.01745329f;
-        const float cs = std::cos(angle);
-        const float sn = std::sin(angle);
-
-        for (int i = 0; i < hud::kShadowParts; i++)
-        {
-            for (int end = 0; end < 2; end++)
-            {
-                const float* local = kStanding[i] + end * 3;
-                float* out = end == 0 ? body.a[i] : body.b[i];
-                out[0] = origin[0] + local[0] * cs - local[1] * sn;
-                out[1] = origin[1] + local[0] * sn + local[1] * cs;
-                out[2] = origin[2] + local[2] * (ducking ? 0.55f : 1.0f);
-            }
-            body.a[i][3] = kParts[i].radius;
         }
     }
 } // namespace
-
-int CollectShadowBodies(hud::ShadowBody* out, const float* local_origin, float yaw, bool ducking, bool local_alive)
-{
-    struct Found
-    {
-        float distance;
-        int player;
-    };
-    Found found[32];
-    int count = 0;
-
-    goldsrc::cl_entity_t* local = gEngfuncs.GetLocalPlayer();
-    const int frame = g_Frame++;
-    if (local == nullptr)
-    {
-        return 0;
-    }
-
-    for (int i = 1; i <= gEngfuncs.GetMaxClients() && i <= 32; i++)
-    {
-        goldsrc::cl_entity_t* entity = gEngfuncs.GetEntityByIndex(i);
-        if (i == local->index)
-        {
-            if (local_alive)
-            {
-                found[count++] = {0.0f, i};
-            }
-            continue;
-        }
-        // Only living players that the server still sends
-        if (entity == nullptr || entity->model == nullptr || entity->curstate.messagenum != local->curstate.messagenum ||
-            entity->curstate.solid == 0)
-        {
-            continue;
-        }
-
-        const float dx = entity->origin[0] - local_origin[0];
-        const float dy = entity->origin[1] - local_origin[1];
-        found[count++] = {dx * dx + dy * dy, i};
-    }
-
-    std::sort(found, found + count, [](const Found& a, const Found& b) { return a.distance < b.distance; });
-    count = std::min(count, hud::kShadowBodies);
-
-    for (int n = 0; n < count; n++)
-    {
-        const int i = found[n].player;
-        hud::ShadowBody& body = out[n];
-
-        if (g_Poses[i].frame == frame && i != local->index)
-        {
-            body = g_Poses[i].body;
-        }
-        else if (i == local->index)
-        {
-            StandingBody(body, local_origin, yaw, ducking);
-        }
-        else
-        {
-            goldsrc::cl_entity_t* entity = gEngfuncs.GetEntityByIndex(i);
-            StandingBody(body, entity->origin, entity->angles[1], entity->curstate.usehull == 1);
-        }
-
-        for (int axis = 0; axis < 3; axis++)
-        {
-            body.center[axis] = body.a[1][axis];
-        }
-        body.center[3] = 56.0f;
-    }
-
-    return count;
-}
 
 int StudioDrawModel(int flags)
 {
@@ -304,6 +220,19 @@ int StudioDrawPlayer(int flags, goldsrc::entity_state_t* pplayer)
 
         RemaskTextures(unmasked, count);
         return result;
+    }
+
+    if ((flags & goldsrc::STUDIO_RENDER) != 0 && entity != nullptr && pplayer != nullptr &&
+        gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f && gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f)
+    {
+        // Pose the body only: drawing the weapon afterwards overwrites the bones
+        const int weapon = pplayer->weaponmodel;
+        pplayer->weaponmodel = 0;
+        if (g_OriginalStudio.StudioDrawPlayer(0, pplayer) != 0)
+        {
+            AddShadowMesh(pplayer->number);
+        }
+        pplayer->weaponmodel = weapon;
     }
 
     return g_OriginalStudio.StudioDrawPlayer(flags, pplayer);

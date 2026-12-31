@@ -1,5 +1,7 @@
 #include "hud/PostFx.h"
 
+#include <cmath>
+
 #include <ncl_gl/context.h>
 #include <ncl_gl/loader.h>
 #include <ncl_gl/program.h>
@@ -50,67 +52,6 @@ float ContactShadow(float z)
 
 out vec4 oColor;
 
-// Sun shadows of players, on whatever is behind them: floor, walls, props. All in view space.
-uniform vec3 uSun; // towards the sun
-uniform int uBodies;
-uniform vec4 uCenter[8];
-uniform vec4 uPartA[80];
-uniform vec4 uPartB[80];
-
-// Closest distance between the ray from p towards the sun and the segment a-b
-float RaySegment(vec3 p, vec3 a, vec3 b)
-{
-    vec3 v = b - a;
-    vec3 w = p - a;
-    float vv = max(dot(v, v), 0.001);
-    float uv = dot(uSun, v);
-    float uw = dot(uSun, w);
-    float vw = dot(v, w);
-    float denom = vv - uv * uv;
-    float t = denom > 0.001 ? clamp((vw - uv * uw) / denom, 0.0, 1.0) : 0.0;
-    float s = max(t * uv - uw, 0.0);
-    t = clamp((vw + s * uv) / vv, 0.0, 1.0);
-    return length(w + uSun * s - v * t);
-}
-
-float PointSegment(vec3 p, vec3 a, vec3 b)
-{
-    vec3 v = b - a;
-    float t = clamp(dot(p - a, v) / max(dot(v, v), 0.001), 0.0, 1.0);
-    return length(p - a - v * t);
-}
-
-float SunShadow(vec3 p)
-{
-    float shadow = 0.0;
-    for (int i = 0; i < uBodies; i++)
-    {
-        // Skip bodies the ray cannot reach; 400 units is the longest shadow
-        vec3 to = uCenter[i].xyz - p;
-        float along = clamp(dot(to, uSun), 0.0, 400.0);
-        if (length(to - uSun * along) > uCenter[i].w)
-        {
-            continue;
-        }
-
-        float cover = 0.0;
-        bool own = false;
-        for (int j = i * 10; j < i * 10 + 10; j++)
-        {
-            float radius = uPartA[j].w;
-            // The body does not shade itself
-            own = own || PointSegment(p, uPartA[j].xyz, uPartB[j].xyz) < radius + 2.0;
-            float gap = RaySegment(p, uPartA[j].xyz, uPartB[j].xyz);
-            cover = max(cover, 1.0 - smoothstep(radius * 0.7, radius * 1.3, gap));
-        }
-        if (!own)
-        {
-            shadow = max(shadow, cover * (1.0 - smoothstep(250.0, 400.0, along)));
-        }
-    }
-    return shadow;
-}
-
 vec3 Scene(vec2 offset)
 {
     return texture(uScene, vUv + offset * uPixel).rgb;
@@ -120,6 +61,7 @@ vec3 Scene(vec2 offset)
 uniform mat4 uProjection;
 uniform vec3 uUp;
 uniform float uFloor;
+uniform vec3 uSunView; // towards the sun
 
 vec3 ViewPos(vec2 uv)
 {
@@ -145,8 +87,8 @@ vec3 Edge(vec3 p, vec2 step)
 vec3 FloorReflection(vec3 color)
 {
     vec3 p = ViewPos(vUv);
-    vec3 normal = normalize(cross(Edge(p, vec2(uPixel.x, 0.0)), Edge(p, vec2(0.0, uPixel.y))));
-    float flatness = smoothstep(0.93, 0.98, dot(normal, uUp));
+    vec3 normal = normalize(cross(Edge(p, vec2(uPixel.x * 2.0, 0.0)), Edge(p, vec2(0.0, uPixel.y * 2.0))));
+    float flatness = smoothstep(0.85, 0.94, dot(normal, uUp));
 
     // Only floors under the camera
     if (flatness <= 0.0 || dot(p, uUp) >= 0.0)
@@ -207,23 +149,73 @@ vec3 FloorReflection(vec3 color)
         stride *= 1.08;
     }
 
-    // Nothing hit: only the sky may be reflected
-    if (!found && texture(uDepth, uv).r <= 0.99999)
+    // Nothing on screen is hit: mirror what lies far along the ray, so no part of the floor stays dull
+    if (!found)
     {
-        return color;
+        vec3 far = p + ray * 600.0;
+        far.z = min(far.z, -8.0);
+        uv = clamp(ScreenUv(far), vec2(0.002), vec2(0.998));
+        // Never the weapon in the hands
+        if (texture(uDepth, uv).r <= 0.3)
+        {
+            uv = vec2(vUv.x, clamp(1.0 - vUv.y, 0.5, 0.998));
+        }
     }
 
-    vec3 reflected = texture(uScene, uv).rgb * 0.4;
-    reflected += texture(uScene, uv + vec2(1.5, 0.0) * uPixel).rgb * 0.15;
-    reflected += texture(uScene, uv - vec2(1.5, 0.0) * uPixel).rgb * 0.15;
-    reflected += texture(uScene, uv + vec2(0.0, 2.5) * uPixel).rgb * 0.15;
-    reflected += texture(uScene, uv - vec2(0.0, 2.5) * uPixel).rgb * 0.15;
+    // Polished floor: a tight blur, longer up and down
+    vec3 reflected = texture(uScene, uv).rgb * 0.28;
+    for (int i = 1; i <= 3; i++)
+    {
+        float k = float(i);
+        reflected += texture(uScene, uv + vec2(0.0, 2.0 * k) * uPixel).rgb * 0.08;
+        reflected += texture(uScene, uv - vec2(0.0, 2.0 * k) * uPixel).rgb * 0.08;
+        reflected += texture(uScene, uv + vec2(k, 0.0) * uPixel).rgb * 0.04;
+        reflected += texture(uScene, uv - vec2(k, 0.0) * uPixel).rgb * 0.04;
+    }
 
-    // Weak looking straight down, strong at a low angle
-    float amount = mix(0.12, 0.75, pow(1.0 - facing, 3.0));
-    vec2 border = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
+    // Bright things stand out in the reflection
+    reflected *= 1.0 + 0.6 * smoothstep(0.4, 1.0, dot(reflected, vec3(0.299, 0.587, 0.114)));
 
-    return mix(color, reflected, clamp(amount * uFloor, 0.0, 1.0) * flatness * border.x * border.y);
+    // Clearly visible looking down, mirror-like at a low angle
+    float amount = mix(0.38, 0.9, pow(1.0 - facing, 2.0));
+    float weight = clamp(amount * uFloor, 0.0, 1.0) * flatness;
+
+    // Deeper blacks under the gloss
+    vec3 base = mix(color, color * color * (3.0 - 2.0 * color), 0.5 * min(uFloor, 1.0) * flatness);
+    vec3 glossy = mix(base, reflected, weight);
+
+    // The shine of the sun
+    glossy += vec3(1.0, 0.95, 0.85) * pow(max(dot(ray, uSunView), 0.0), 80.0) * 0.35 * min(uFloor, 1.0) * flatness;
+
+    return glossy;
+}
+
+// Sun shadows: the depth of the player models as the sun sees them
+uniform sampler2D uShadow;
+uniform mat4 uViewToLight;
+uniform float uShadows;
+
+float SunShadow(vec3 p)
+{
+    vec3 s = (uViewToLight * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    if (any(lessThan(s, vec3(0.0))) || any(greaterThan(s, vec3(1.0))))
+    {
+        return 0.0;
+    }
+
+    float shadow = 0.0;
+    for (int x = -2; x <= 2; x++)
+    {
+        for (int y = -2; y <= 2; y++)
+        {
+            float caster = texture(uShadow, s.xy + vec2(x, y) * (0.8 / 2048.0)).r;
+            // World units between the surface and what hides the sun from it
+            float behind = (s.z - caster) * 4096.0;
+            // The far limit keeps a shadow from passing through a floor to the one below
+            shadow += step(4.0, behind) * (1.0 - smoothstep(160.0, 240.0, behind));
+        }
+    }
+    return shadow / 25.0;
 }
 
 void main()
@@ -243,7 +235,7 @@ void main()
     {
         float z = Linear(depth);
         color *= ContactShadow(z);
-        if (depth > 0.3 && uBodies > 0)
+        if (depth > 0.3 && uShadows > 0.0)
         {
             color *= 1.0 - SunShadow(ViewPos(vUv)) * 0.5;
         }
@@ -257,52 +249,153 @@ void main()
     GLuint g_program = 0;
     GLuint g_texture = 0;
     GLuint g_depth = 0;
+    GLuint g_shadow_map = 0;
+    GLuint g_shadow_fbo = 0;
+    constexpr int kShadowSize = 2048;
+    std::vector<float> g_casters;
 
     GLfloat g_projection[16];
     GLfloat g_modelview[16];
     bool g_view_captured = false;
 
-    // World to camera; w = 0 for directions
-    void ToView(const float* in, float w, float* out)
+    // World to the sun's clip space: an orthographic box around origin, column-major
+    void LightMatrix(const float* origin, const float* sun, float* out)
     {
+        constexpr float kExtent = 1024.0f;
+        constexpr float kRange = 2048.0f;
+
+        // right = sun x up, up = right x sun
+        float right[3] = {sun[1], -sun[0], 0.0f};
+        const float length = std::sqrt(right[0] * right[0] + right[1] * right[1]);
+        right[0] /= length;
+        right[1] /= length;
+        const float up[3] = {
+            right[1] * sun[2] - right[2] * sun[1],
+            right[2] * sun[0] - right[0] * sun[2],
+            right[0] * sun[1] - right[1] * sun[0],
+        };
+
+        const float* axis[3] = {right, up, sun};
+        const float scale[3] = {1.0f / kExtent, 1.0f / kExtent, 1.0f / kRange};
         for (int row = 0; row < 3; row++)
         {
-            out[row] = g_modelview[row] * in[0] + g_modelview[4 + row] * in[1] + g_modelview[8 + row] * in[2] + g_modelview[12 + row] * w;
+            float offset = 0.0f;
+            for (int col = 0; col < 3; col++)
+            {
+                out[col * 4 + row] = axis[row][col] * scale[row];
+                offset -= axis[row][col] * origin[col] * scale[row];
+            }
+            out[12 + row] = offset;
+        }
+        out[3] = out[7] = out[11] = 0.0f;
+        out[15] = 1.0f;
+    }
+
+    // out = light * inverse(view); the view matrix is only a rotation and a translation
+    void ViewToLight(const float* light, float* out)
+    {
+        float inverse[16] = {};
+        for (int row = 0; row < 3; row++)
+        {
+            for (int col = 0; col < 3; col++)
+            {
+                inverse[col * 4 + row] = g_modelview[row * 4 + col];
+                inverse[12 + row] -= g_modelview[row * 4 + col] * g_modelview[12 + col];
+            }
+        }
+        inverse[15] = 1.0f;
+
+        for (int col = 0; col < 4; col++)
+        {
+            for (int row = 0; row < 4; row++)
+            {
+                out[col * 4 + row] = 0.0f;
+                for (int k = 0; k < 4; k++)
+                {
+                    out[col * 4 + row] += light[k * 4 + row] * inverse[col * 4 + k];
+                }
+            }
         }
     }
 
-    void UploadShadows(const hud::ShadowBody* bodies, int count, const float* sun)
+    // Draws the casters into the shadow map. Call inside glPushAttrib.
+    bool DrawShadowMap(const float* light)
     {
-        static float a[hud::kShadowBodies * hud::kShadowParts][4];
-        static float b[hud::kShadowBodies * hud::kShadowParts][4];
-        static float center[hud::kShadowBodies][4];
+        GLint previous_draw = 0;
+        GLint previous_read = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
 
-        for (int i = 0; i < count; i++)
+        glBindFramebuffer(GL_FRAMEBUFFER, g_shadow_fbo);
+        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (complete)
         {
-            ToView(bodies[i].center, 1.0f, center[i]);
-            center[i][3] = bodies[i].center[3];
-            for (int j = 0; j < hud::kShadowParts; j++)
+            glUseProgram(0);
+            glViewport(0, 0, kShadowSize, kShadowSize);
+            glDisable(GL_BLEND);
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_STENCIL_TEST);
+            glDisable(GL_FOG);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LESS);
+            glDepthRange(0.0, 1.0);
+            glDepthMask(GL_TRUE);
+            glClearDepth(1.0);
+            glClear(GL_DEPTH_BUFFER_BIT);
+
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix();
+            glLoadMatrixf(light);
+            glMatrixMode(GL_MODELVIEW);
+            glPushMatrix();
+            glLoadIdentity();
+
+            glBegin(GL_TRIANGLES);
+            for (size_t i = 0; i + 2 < g_casters.size(); i += 3)
             {
-                const int k = i * hud::kShadowParts + j;
-                ToView(bodies[i].a[j], 1.0f, a[k]);
-                ToView(bodies[i].b[j], 1.0f, b[k]);
-                a[k][3] = bodies[i].a[j][3];
-                b[k][3] = 0.0f;
+                glVertex3fv(&g_casters[i]);
             }
+            glEnd();
+
+            glPopMatrix();
+            glMatrixMode(GL_PROJECTION);
+            glPopMatrix();
         }
 
-        const float back[3] = {-sun[0], -sun[1], -sun[2]};
-        float view_sun[3];
-        ToView(back, 0.0f, view_sun);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previous_draw));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previous_read));
+        return complete;
+    }
 
-        glUniform3fv(glGetUniformLocation(g_program, "uSun"), 1, view_sun);
-        glUniform1i(glGetUniformLocation(g_program, "uBodies"), count);
-        if (count > 0)
-        {
-            glUniform4fv(glGetUniformLocation(g_program, "uCenter"), count, &center[0][0]);
-            glUniform4fv(glGetUniformLocation(g_program, "uPartA"), count * hud::kShadowParts, &a[0][0]);
-            glUniform4fv(glGetUniformLocation(g_program, "uPartB"), count * hud::kShadowParts, &b[0][0]);
-        }
+    void CreateShadowMap()
+    {
+        GLint previous_texture = 0;
+        GLint previous_draw = 0;
+        GLint previous_read = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+
+        glGenTextures(1, &g_shadow_map);
+        glBindTexture(GL_TEXTURE_2D, g_shadow_map);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+
+        glGenFramebuffers(1, &g_shadow_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_shadow_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_shadow_map, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previous_draw));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previous_read));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
     }
 
     bool EnsureResources()
@@ -315,6 +408,8 @@ void main()
             g_program = 0;
             g_texture = 0;
             g_depth = 0;
+            g_shadow_map = 0;
+            g_shadow_fbo = 0;
             if (context && ncl_gl::EnsureLoaded() && GLAD_GL_VERSION_3_0)
             {
                 g_program = ncl_gl::LinkProgram(kVertex, kFragment, nullptr, 0);
@@ -322,12 +417,18 @@ void main()
                 {
                     glGenTextures(1, &g_texture);
                     glGenTextures(1, &g_depth);
+                    CreateShadowMap();
                 }
             }
         }
         return g_program != 0;
     }
 } // namespace
+
+std::vector<float>& hud::ShadowCasters()
+{
+    return g_casters;
+}
 
 void hud::CaptureView()
 {
@@ -336,10 +437,11 @@ void hud::CaptureView()
     g_view_captured = true;
 }
 
-void hud::DrawPostFx(float floor_gloss, const ShadowBody* bodies, int body_count, const float* sun)
+void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const float* sun)
 {
     if (!EnsureResources())
     {
+        g_casters.clear();
         return;
     }
 
@@ -350,6 +452,7 @@ void hud::DrawPostFx(float floor_gloss, const ShadowBody* bodies, int body_count
     glGetIntegerv(GL_SAMPLE_BUFFERS, &samples);
     if (framebuffer != 0 && samples != 0)
     {
+        g_casters.clear();
         return;
     }
 
@@ -380,6 +483,22 @@ void hud::DrawPostFx(float floor_gloss, const ShadowBody* bodies, int body_count
     glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, viewport[0], viewport[1], viewport[2], viewport[3], 0);
     glActiveTexture(GL_TEXTURE0);
 
+    float view_to_light[16] = {};
+    bool shadowed = false;
+    if (shadows && g_view_captured && !g_casters.empty())
+    {
+        float light[16];
+        LightMatrix(origin, sun, light);
+        ViewToLight(light, view_to_light);
+        shadowed = DrawShadowMap(light);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    }
+    g_casters.clear();
+
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, g_shadow_map);
+    glActiveTexture(GL_TEXTURE0);
+
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_ALPHA_TEST);
@@ -397,7 +516,16 @@ void hud::DrawPostFx(float floor_gloss, const ShadowBody* bodies, int body_count
     glUniformMatrix4fv(glGetUniformLocation(g_program, "uProjection"), 1, GL_FALSE, g_projection);
     glUniform3f(glGetUniformLocation(g_program, "uUp"), g_modelview[8], g_modelview[9], g_modelview[10]);
     glUniform1f(glGetUniformLocation(g_program, "uFloor"), g_view_captured ? floor_gloss : 0.0f);
-    UploadShadows(bodies, g_view_captured ? body_count : 0, sun);
+    glUniform1i(glGetUniformLocation(g_program, "uShadow"), 2);
+    glUniform1f(glGetUniformLocation(g_program, "uShadows"), shadowed ? 1.0f : 0.0f);
+    glUniformMatrix4fv(glGetUniformLocation(g_program, "uViewToLight"), 1, GL_FALSE, view_to_light);
+
+    float view_sun[3];
+    for (int row = 0; row < 3; row++)
+    {
+        view_sun[row] = -(g_modelview[row] * sun[0] + g_modelview[4 + row] * sun[1] + g_modelview[8 + row] * sun[2]);
+    }
+    glUniform3fv(glGetUniformLocation(g_program, "uSunView"), 1, view_sun);
     g_view_captured = false;
 
     glBegin(GL_TRIANGLES);

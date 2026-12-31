@@ -251,20 +251,10 @@ static void HUD_InitPost()
 
 // The viewer, as of the last V_CalcRefdef
 static float g_ViewOrigin[3];
-static float g_ViewYaw;
 static float g_Sun[3];
-static bool g_ViewDucking;
-static bool g_ViewAlive;
 
 static void DrawGraphics()
 {
-    hud::ShadowBody bodies[hud::kShadowBodies];
-    int count = 0;
-    if (gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f)
-    {
-        count = CollectShadowBodies(bodies, g_ViewOrigin, g_ViewYaw, g_ViewDucking, g_ViewAlive);
-    }
-
     // The map's own sun, kept low enough to throw the shadow to the side
     float x = g_Sun[0];
     float y = g_Sun[1];
@@ -281,7 +271,8 @@ static void DrawGraphics()
     const float length = std::sqrt(1.0f + z * z);
     const float sun[3] = {x / side / length, y / side / length, z / length};
 
-    hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"), bodies, count, sun);
+    const bool shadows = gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f;
+    hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"), shadows, g_ViewOrigin, sun);
 }
 
 static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext next)
@@ -365,9 +356,6 @@ static void Hook_V_CalcRefdef(goldsrc::ref_params_t* pparams, V_CalcRefdefNext n
     ViewCalcRefdef(pparams, next);
 
     std::memcpy(g_ViewOrigin, pparams->simorg, sizeof(g_ViewOrigin));
-    g_ViewYaw = pparams->viewangles[1];
-    g_ViewDucking = pparams->viewheight[2] < 14.0f;
-    g_ViewAlive = pparams->health > 0 && g_iUser1 == 0;
     if (pparams->movevars != nullptr)
     {
         g_Sun[0] = pparams->movevars->skyvec_x;
@@ -533,6 +521,7 @@ public:
         g_Unsub.emplace_back(client_data->HUD_Reset |= HUD_ResetHandler);
         g_Unsub.emplace_back(client_data->HUD_Init += HUD_InitPost);
         g_Unsub.emplace_back(client_data->HUD_Frame += CyberStatePost);
+        g_Unsub.emplace_back(client_data->HUD_DrawNormalTriangles += hud::CaptureView);
         g_Unsub.emplace_back(client_data->HUD_Redraw |= HUD_RedrawHandler);
         g_Unsub.emplace_back(client_data->HUD_UpdateClientData += HUD_UpdateClientDataPost);
         g_Unsub.emplace_back(client_data->V_CalcRefdef |= Hook_V_CalcRefdef);
