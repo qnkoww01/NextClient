@@ -58,7 +58,12 @@ namespace
             font_screen_height = screen_height;
         }
 
-        *reinterpret_cast<vgui2::HFont*>(reinterpret_cast<char*>(gHUD->m_VGUI2Print) + kPrintFontOffset) = font;
+        // Off while testing the join crash: kPrintFontOffset is not verified for this client.dll
+        constexpr bool kApplyChatFont = false;
+        if (kApplyChatFont)
+        {
+            *reinterpret_cast<vgui2::HFont*>(reinterpret_cast<char*>(gHUD->m_VGUI2Print) + kPrintFontOffset) = font;
+        }
 #endif
     }
 
