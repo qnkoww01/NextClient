@@ -94,9 +94,6 @@ namespace
     {
         SayTextLine* lines = SayTextLines();
 
-        // Before measuring, so the wrapping and the line spacing fit this font
-        UseChatFont();
-
         // CHudSayText::Draw spaces the lines by line_height, and nothing else sets it
         int line_width = 0;
         client()->CHudVGUI2Print__GetStringSize(gHUD->m_VGUI2Print, lines[line].m_line, &line_width, client()->line_height);
