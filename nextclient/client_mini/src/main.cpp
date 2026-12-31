@@ -32,6 +32,7 @@
 #include "color_chat_in_console.h"
 #include "commands.h"
 #include "fov.h"
+#include "hud/PostFx.h"
 #include "hud/radar/integration/Performance.h"
 #include "hud/radar/integration/RadarHooks.h"
 #include "hud/radar/render/text/HudTextZone.h"
@@ -225,6 +226,7 @@ static void HUD_InitPost()
     sv_static = g_NitroApi->GetEngineData()->server_static;
 
     gEngfuncs.pfnAddCommand("cyber_friends", CyberFriendsCmd);
+    gEngfuncs.pfnRegisterVariable("ncl_postfx", "1", 1 /* FCVAR_ARCHIVE */);
 
     ViewInit();
     FovInit();
@@ -251,6 +253,12 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
     HudTextZone_BeginFrame(static_cast<int>(video.width), static_cast<int>(video.height));
 
     HudTextZone_ClearZone();
+
+    if (gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f)
+    {
+        hud::DrawPostFx();
+    }
+
     bool scoped = gHUD->m_iFOV && *gHUD->m_iFOV > 0 && *gHUD->m_iFOV < 90;
 
     if (hud_draw->value != 0.0)

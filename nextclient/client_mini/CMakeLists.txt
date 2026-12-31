@@ -186,6 +186,7 @@ add_library(${PROJECT_NAME} SHARED
         src/hud/GameHud.cpp
         src/hud/HudAppearance.cpp
         src/hud/HudSpriteBlend.cpp
+        src/hud/PostFx.cpp
         src/hud/shader_source.cpp
         src/hud/vgui_surface.cpp
         src/hud/ExtendedAmmo.cpp
