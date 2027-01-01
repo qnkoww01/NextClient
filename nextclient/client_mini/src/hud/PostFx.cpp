@@ -1,6 +1,9 @@
 #include "hud/PostFx.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 
 #include <ncl_gl/context.h>
 #include <ncl_gl/loader.h>
@@ -149,43 +152,34 @@ vec3 FloorReflection(vec3 color)
         stride *= 1.08;
     }
 
-    // Nothing on screen is hit: mirror what lies far along the ray, so no part of the floor stays dull
-    if (!found)
+    // Rough polish: the further the ray travels, the softer the image
+    float spread = clamp(2.0 + travelled / 60.0, 2.0, 10.0);
+    vec3 reflected = vec3(0.0);
+    for (int x = -2; x <= 2; x++)
     {
-        vec3 far = p + ray * 600.0;
-        far.z = min(far.z, -8.0);
-        uv = clamp(ScreenUv(far), vec2(0.002), vec2(0.998));
-        // Never the weapon in the hands
-        if (texture(uDepth, uv).r <= 0.3)
+        for (int y = -2; y <= 2; y++)
         {
-            uv = vec2(vUv.x, clamp(1.0 - vUv.y, 0.5, 0.998));
+            reflected += texture(uScene, uv + vec2(x, y * 2) * spread * 0.5 * uPixel).rgb;
         }
     }
+    reflected /= 25.0;
 
-    // Polished floor: a tight blur, longer up and down
-    vec3 reflected = texture(uScene, uv).rgb * 0.28;
-    for (int i = 1; i <= 3; i++)
-    {
-        float k = float(i);
-        reflected += texture(uScene, uv + vec2(0.0, 2.0 * k) * uPixel).rgb * 0.08;
-        reflected += texture(uScene, uv - vec2(0.0, 2.0 * k) * uPixel).rgb * 0.08;
-        reflected += texture(uScene, uv + vec2(k, 0.0) * uPixel).rgb * 0.04;
-        reflected += texture(uScene, uv - vec2(k, 0.0) * uPixel).rgb * 0.04;
-    }
+    // Where nothing on screen is hit the floor keeps only a soft sheen of its own, never a wrong picture.
+    // Hits fade out towards the screen edges, so nothing pops while moving.
+    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float seen = found ? smoothstep(0.0, 0.12, edge) : 0.0;
+    reflected = mix(color * 1.25 + vec3(0.02), reflected, seen);
 
-    // Bright things stand out in the reflection
-    reflected *= 1.0 + 0.6 * smoothstep(0.4, 1.0, dot(reflected, vec3(0.299, 0.587, 0.114)));
+    // Faint under the feet, fuller further ahead
+    float reach = mix(0.35, 1.0, smoothstep(96.0, 450.0, length(p)));
+    float gloss = min(uFloor, 2.0) * reach * flatness;
 
-    // Clearly visible looking down, mirror-like at a low angle
-    float amount = mix(0.38, 0.9, pow(1.0 - facing, 2.0));
-    float weight = clamp(amount * uFloor, 0.0, 1.0) * flatness;
-
-    // Deeper blacks under the gloss
-    vec3 base = mix(color, color * color * (3.0 - 2.0 * color), 0.5 * min(uFloor, 1.0) * flatness);
-    vec3 glossy = mix(base, reflected, weight);
+    float amount = mix(0.13, 0.31, pow(1.0 - facing, 2.0));
+    vec3 base = mix(color, color * color * (3.0 - 2.0 * color), 0.17 * min(gloss, 1.0));
+    vec3 glossy = mix(base, reflected, clamp(amount * gloss, 0.0, 1.0));
 
     // The shine of the sun
-    glossy += vec3(1.0, 0.95, 0.85) * pow(max(dot(ray, uSunView), 0.0), 80.0) * 0.35 * min(uFloor, 1.0) * flatness;
+    glossy += vec3(1.0, 0.95, 0.85) * pow(max(dot(ray, uSunView), 0.0), 80.0) * 0.12 * min(gloss, 1.0);
 
     return glossy;
 }
@@ -443,10 +437,32 @@ void hud::CaptureView()
     g_view_captured = true;
 }
 
+namespace
+{
+    void LogState(const char* state, int camera)
+    {
+        static char last[96];
+        char now[96];
+        std::snprintf(now, sizeof(now), "%s camera=%d", state, camera);
+        if (std::strcmp(now, last) == 0)
+        {
+            return;
+        }
+        std::strcpy(last, now);
+
+        if (FILE* f = std::fopen("cyber_gfx.txt", "a"))
+        {
+            std::fprintf(f, "%lds %s\n", static_cast<long>(std::clock() / CLOCKS_PER_SEC), now);
+            std::fclose(f);
+        }
+    }
+} // namespace
+
 void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const float* sun)
 {
     if (!EnsureResources())
     {
+        LogState("no shader", g_view_captured);
         g_casters.clear();
         return;
     }
@@ -458,6 +474,7 @@ void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const
     glGetIntegerv(GL_SAMPLE_BUFFERS, &samples);
     if (framebuffer != 0 && samples != 0)
     {
+        LogState("multisampled framebuffer", g_view_captured);
         g_casters.clear();
         return;
     }
@@ -468,6 +485,8 @@ void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const
     glGetIntegerv(GL_VIEWPORT, viewport);
     glGetIntegerv(GL_CURRENT_PROGRAM, &previous_program);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previous_active);
+
+    LogState("drawing", g_view_captured);
 
     // Saves the texture bindings the engine caches, too
     glPushAttrib(GL_ALL_ATTRIB_BITS);
