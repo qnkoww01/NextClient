@@ -236,6 +236,9 @@ static void HUD_InitPost()
     // Master switch: the "Ultra Graphics" tick box in Options -> Video
     gEngfuncs.pfnRegisterVariable("cyber_ultra", "1", 1 /* FCVAR_ARCHIVE */);
     gEngfuncs.pfnRegisterVariable("cyber_chat_anim", "1", 1 /* FCVAR_ARCHIVE */);
+    gEngfuncs.pfnAddCommand("cyber_chat_status", ChatAnim_PrintStatus);
+    // Atmosphere on the sky and haze in the distance, part of Ultra Graphics
+    gEngfuncs.pfnRegisterVariable("cyber_sky", "1", 1 /* FCVAR_ARCHIVE */);
 
     ViewInit();
     FovInit();
@@ -276,7 +279,8 @@ static void DrawGraphics()
     const float sun[3] = {x / side / length, y / side / length, z / length};
 
     const bool shadows = gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f;
-    hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"), shadows, g_ViewOrigin, sun);
+    const bool sky = gEngfuncs.pfnGetCvarFloat("cyber_sky") != 0.0f;
+    hud::DrawPostFx(gEngfuncs.pfnGetCvarFloat("cyber_floor"), shadows, sky, g_ViewOrigin, sun);
 }
 
 static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext next)
@@ -309,6 +313,7 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
         HudTextZone_SetPassthrough(false);
     }
 
+    ChatAnim_BeforeStockHud();
     int result = next->Invoke(flTime, iIntermission);
 
     // Resolve shared text anchors once the stock HUD has supplied every row.
@@ -328,6 +333,8 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
 
     // Stock HUD updates may recenter the scoreboard, so place it after that pass.
     g_GameHud->UpdateRadarScoreboard(hud_draw->value != 0.0);
+
+    ChatAnim_Draw();
 
     return result;
 }
@@ -649,7 +656,7 @@ private:
             g_GameHud.reset();
         }
         RadarHooks_UnpatchHudText();
-        ChatAnim_Shutdown();
+        ChatAnim_Reset();
 
         radar_performance_.reset();
 

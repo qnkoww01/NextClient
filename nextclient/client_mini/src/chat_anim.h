@@ -1,28 +1,27 @@
 #pragma once
 
-#include <memory>
-#include <vector>
-
-namespace nitroapi
-{
-    class NitroApiInterface;
-    class Unsubscriber;
-} // namespace nitroapi
-
 namespace goldsrc::cstrike
 {
     class CHudSayText;
 } // namespace goldsrc::cstrike
 
-// Replaces the drawing of the stock chat: messages pop up from below and older ones glide up.
-// "cyber_chat_anim 0" brings the stock chat back.
-void ChatAnim_Subscribe(nitroapi::NitroApiInterface* nitro_api, std::vector<std::shared_ptr<nitroapi::Unsubscriber>>& unsub);
+// Draws the chat instead of the stock client: messages pop up from below, older ones glide up
+// and leave to the left. "cyber_chat_anim 0" brings the stock chat back, "cyber_chat_status"
+// prints what the replacement sees.
 
-// A message now occupies `count` lines of g_sayTextLine starting at `first`.
-void ChatAnim_OnMessage(goldsrc::cstrike::CHudSayText* say_text, int first, int count);
+// The stock chat element, as handed out by its own code
+void ChatAnim_SetStockElement(goldsrc::cstrike::CHudSayText* say_text);
 
-// Width of a character in the animated chat's font, -1 while the stock chat is in use.
+// Call before the stock HUD is drawn: switches the stock chat off
+void ChatAnim_BeforeStockHud();
+
+// Call after the stock HUD is drawn
+void ChatAnim_Draw();
+
+// Width of a character in the animated chat's font, -1 while the stock chat is in use
 int ChatAnim_CharWidth(wchar_t c);
 
-// Puts the stock drawing back. Call before client.dll goes away.
-void ChatAnim_Shutdown();
+void ChatAnim_PrintStatus();
+
+// Forgets everything that belongs to client.dll
+void ChatAnim_Reset();

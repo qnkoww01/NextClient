@@ -194,14 +194,100 @@ uniform float uShadows;
 uniform mat3 uViewRotation;
 uniform float uSkyDistance;
 
+// Offset of this pixel from the camera, along the map's axes
+vec3 WorldOffset()
+{
+    return ViewPos(vUv) * uViewRotation;
+}
+
 bool IsSky()
 {
     if (uSkyDistance <= 0.0)
     {
         return false;
     }
-    vec3 world = abs(ViewPos(vUv) * uViewRotation); // offset from the camera, along the map's axes
+    vec3 world = abs(WorldOffset());
     return max(world.x, max(world.y, world.z)) > uSkyDistance;
+}
+
+// Atmosphere, drawn over the map's own sky picture
+uniform float uAtmosphere;
+uniform vec3 uSunWorld; // towards the sun
+uniform float uTime;
+
+float Hash(vec2 p)
+{
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float Noise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(Hash(i), Hash(i + vec2(1, 0)), f.x), mix(Hash(i + vec2(0, 1)), Hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+float Clouds(vec2 p)
+{
+    float sum = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 5; i++)
+    {
+        sum += Noise(p) * amplitude;
+        p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.0;
+        amplitude *= 0.5;
+    }
+    return sum;
+}
+
+// A dark sky picture means a night map: no bright haze or white clouds there
+float Daylight(vec3 color)
+{
+    return smoothstep(0.08, 0.45, dot(color, vec3(0.299, 0.587, 0.114)));
+}
+
+vec3 HazeColor(vec3 dir, float day)
+{
+    float toSun = pow(max(dot(dir, uSunWorld), 0.0), 4.0);
+    vec3 haze = mix(vec3(0.10, 0.12, 0.17), vec3(0.72, 0.79, 0.87), day);
+    return mix(haze, vec3(1.0, 0.86, 0.66), toSun * 0.6 * day);
+}
+
+vec3 Sky(vec3 base, vec3 dir)
+{
+    float day = Daylight(base);
+    float up = clamp(dir.z, 0.0, 1.0);
+
+    // Deeper blue overhead
+    vec3 color = base * mix(vec3(1.0), vec3(0.76, 0.87, 1.08), up * day);
+
+    // Two layers of drifting clouds on a flat ceiling, lit from the sun's side
+    vec2 plane = dir.xy / (max(dir.z, 0.0) + 0.16);
+    vec2 drift = vec2(uTime * 0.008, uTime * 0.003);
+    float body = Clouds(plane * 2.6 + drift);
+    float cover = smoothstep(0.43, 0.70, body) * smoothstep(0.015, 0.16, dir.z);
+    float toward = Clouds((plane + uSunWorld.xy * 0.06) * 2.6 + drift);
+    float lit = clamp(0.55 + (body - toward) * 3.5, 0.0, 1.0);
+    vec3 cloud = mix(mix(vec3(0.06, 0.07, 0.11), vec3(0.62, 0.67, 0.76), day), mix(vec3(0.16, 0.18, 0.24), vec3(1.0, 0.97, 0.92), day), lit);
+    float wisps = smoothstep(0.55, 0.9, Clouds(plane * vec2(0.7, 2.6) - drift * 1.7)) * smoothstep(0.1, 0.4, dir.z);
+    color = mix(color, cloud, wisps * 0.25);
+    color = mix(color, cloud, cover * 0.88);
+
+    // Sun: a disc, a tight glow and a wide one, dimmed behind clouds
+    float s = max(dot(dir, uSunWorld), 0.0);
+    float open = 1.0 - cover * 0.85;
+    vec3 sunColor = vec3(1.0, 0.93, 0.78);
+    color += sunColor * day * open * (smoothstep(0.99965, 0.99988, s) + pow(s, 900.0) * 0.28 + pow(s, 14.0) * 0.07);
+
+    // Thick air along the horizon, which also hides the corners of the sky cube
+    float haze = pow(1.0 - up, 6.0);
+    color = mix(color, HazeColor(dir, day), haze * 0.6);
+
+    // Breaks up color bands
+    return color + (Hash(gl_FragCoord.xy) - 0.5) / 255.0;
 }
 
 float SunShadow(vec3 p)
@@ -235,7 +321,8 @@ void main()
     vec3 near = (Scene(vec2(1, 0)) + Scene(vec2(-1, 0)) + Scene(vec2(0, 1)) + Scene(vec2(0, -1))) * 0.25;
     color += clamp(color - near, -0.08, 0.08) * 0.7;
 
-    float depth = IsSky() ? 1.0 : Depth(vec2(0.0));
+    bool sky = IsSky();
+    float depth = sky ? 1.0 : Depth(vec2(0.0));
     if (uFloor > 0.0 && depth > 0.3 && depth < 0.99999)
     {
         color = FloorReflection(color);
@@ -247,6 +334,21 @@ void main()
         if (depth > 0.3 && uShadows > 0.0)
         {
             color *= 1.0 - SunShadow(ViewPos(vUv)) * 0.5;
+        }
+    }
+
+    if (uAtmosphere > 0.0)
+    {
+        if (sky)
+        {
+            color = Sky(color, normalize(WorldOffset()));
+        }
+        else if (depth > 0.3 && depth < 0.99999)
+        {
+            // The same air in front of far walls, so they sit under this sky
+            vec3 world = WorldOffset();
+            float far = smoothstep(700.0, 3200.0, length(world));
+            color = mix(color, HazeColor(normalize(world), Daylight(color * 1.5)), far * 0.22);
         }
     }
 
@@ -473,7 +575,7 @@ namespace
     }
 } // namespace
 
-void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const float* sun)
+void hud::DrawPostFx(float floor_gloss, bool shadows, bool sky, const float* origin, const float* sun)
 {
     if (!EnsureResources())
     {
@@ -570,6 +672,11 @@ void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const
     };
     glUniformMatrix3fv(glGetUniformLocation(g_program, "uViewRotation"), 1, GL_FALSE, view_rotation);
     glUniform1f(glGetUniformLocation(g_program, "uSkyDistance"), sky_distance);
+
+    glUniform1f(glGetUniformLocation(g_program, "uAtmosphere"), sky && sky_distance > 0.0f ? 1.0f : 0.0f);
+    glUniform3f(glGetUniformLocation(g_program, "uSunWorld"), -sun[0], -sun[1], -sun[2]);
+    // Wrapped so that the cloud noise keeps its precision
+    glUniform1f(glGetUniformLocation(g_program, "uTime"), static_cast<float>(std::fmod(static_cast<double>(std::clock()) / CLOCKS_PER_SEC, 3600.0)));
 
     float view_sun[3];
     for (int row = 0; row < 3; row++)
