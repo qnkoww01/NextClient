@@ -232,6 +232,8 @@ static void HUD_InitPost()
 
     gEngfuncs.pfnRegisterVariable("cyber_floor", "1", 1 /* FCVAR_ARCHIVE */);
     gEngfuncs.pfnRegisterVariable("cyber_shadows", "1", 1 /* FCVAR_ARCHIVE */);
+    // Master switch: the "Ultra Graphics" tick box in Options -> Video
+    gEngfuncs.pfnRegisterVariable("cyber_ultra", "1", 1 /* FCVAR_ARCHIVE */);
 
     ViewInit();
     FovInit();
@@ -285,7 +287,7 @@ static int HUD_RedrawHandler(float flTime, int iIntermission, HUD_RedrawNext nex
 
     HudTextZone_ClearZone();
 
-    if (gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f)
+    if (gEngfuncs.pfnGetCvarFloat("cyber_ultra") != 0.0f && gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f)
     {
         DrawGraphics();
     }

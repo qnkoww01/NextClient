@@ -223,7 +223,7 @@ int StudioDrawPlayer(int flags, goldsrc::entity_state_t* pplayer)
     }
 
     if ((flags & goldsrc::STUDIO_RENDER) != 0 && entity != nullptr && pplayer != nullptr &&
-        gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f && gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f)
+        gEngfuncs.pfnGetCvarFloat("cyber_ultra") != 0.0f && gEngfuncs.pfnGetCvarFloat("ncl_postfx") != 0.0f && gEngfuncs.pfnGetCvarFloat("cyber_shadows") != 0.0f)
     {
         // Pose the body only: drawing the weapon afterwards overwrites the bones
         const int weapon = pplayer->weaponmodel;

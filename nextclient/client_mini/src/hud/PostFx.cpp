@@ -170,13 +170,13 @@ vec3 FloorReflection(vec3 color)
     float seen = found ? smoothstep(0.0, 0.12, edge) : 0.0;
     reflected = mix(color * 1.25 + vec3(0.02), reflected, seen);
 
-    // Faint under the feet, fuller further ahead
-    float reach = mix(0.35, 1.0, smoothstep(96.0, 450.0, length(p)));
-    float gloss = min(uFloor, 2.0) * reach * flatness;
+    // A reflection only lights the floor up: what is dark above it never paints a big shadow
+    reflected = max(reflected, color);
 
-    float amount = mix(0.13, 0.31, pow(1.0 - facing, 2.0));
-    vec3 base = mix(color, color * color * (3.0 - 2.0 * color), 0.17 * min(gloss, 1.0));
-    vec3 glossy = mix(base, reflected, clamp(amount * gloss, 0.0, 1.0));
+    float gloss = min(uFloor, 2.0) * flatness;
+
+    float amount = mix(0.2, 0.4, pow(1.0 - facing, 2.0));
+    vec3 glossy = mix(color, reflected, clamp(amount * gloss, 0.0, 1.0));
 
     // The shine of the sun
     glossy += vec3(1.0, 0.95, 0.85) * pow(max(dot(ray, uSunView), 0.0), 80.0) * 0.12 * min(gloss, 1.0);

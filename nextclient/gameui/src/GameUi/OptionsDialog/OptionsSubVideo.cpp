@@ -82,6 +82,10 @@ COptionsSubVideo::COptionsSubVideo(
     m_pShaderRenderer->SetDefaultValue(V_atof(kStudioShaderDef.default_value) != 0.0f);
     m_pShaderRenderer->AddActionSignalTarget(this);
 
+    m_pUltraGraphics = new CCvarToggleCheckButton(this, "UltraGraphics", "Ultra Graphics", "cyber_ultra");
+    m_pUltraGraphics->SetDefaultValue(true);
+    m_pUltraGraphics->AddActionSignalTarget(this);
+
     wchar_t *unicodeText = g_pVGuiLocalize->Find("#GameUI_AspectNormal");
     g_pVGuiLocalize->ConvertUnicodeToANSI(unicodeText, m_pszAspectName[0], 32);
     unicodeText = g_pVGuiLocalize->Find("#GameUI_AspectWide");
@@ -155,6 +159,10 @@ COptionsSubVideo::COptionsSubVideo(
     m_pMsaa->SetVisible(false);
     if (vgui2::Panel* msaa_label = FindChildByName("MsaaLabel", true))
         msaa_label->SetVisible(false);
+    // Just above "Wait for vertical sync", where the hidden MSAA box leaves room
+    int vsync_x, vsync_y;
+    m_pVsync->GetPos(vsync_x, vsync_y);
+    m_pUltraGraphics->SetBounds(vsync_x, vsync_y - 28, 240, 24);
     ResetDisplayModeControls();
     PrepareResolutionList();
 
@@ -382,6 +390,7 @@ void COptionsSubVideo::OnResetData()
     m_pDetailTextures->Reset();
     m_pVsync->Reset();
     m_pShaderRenderer->Reset();
+    m_pUltraGraphics->Reset();
     UpdateShaderRenderingAvailability();
 
     SetCurrentResolutionComboItem();
@@ -432,6 +441,15 @@ void COptionsSubVideo::OnApplyChanges()
     m_pBrightnessSlider->ApplyChanges();
     m_pGammaSlider->ApplyChanges();
     m_pVsync->ApplyChanges();
+
+    if (m_pUltraGraphics->HasBeenModified())
+    {
+        m_pUltraGraphics->ApplyChanges();
+        if (m_pUltraGraphics->IsSelected())
+        {
+            engine->pfnClientCmd("ncl_postfx 1; cyber_floor 1; cyber_shadows 1; r_detailtextures 1; gl_ansio 16\n");
+        }
+    }
 
     UpdateShaderRenderingAvailability();
     if (m_pShaderRenderer->IsEnabled() && m_pShaderRenderer->HasBeenModified())
@@ -623,6 +641,11 @@ void COptionsSubVideo::OnButtonChecked(KeyValues *data)
     }
 
     if (pPanel == m_pDetailTextures)
+    {
+        OnDataChanged();
+    }
+
+    if (pPanel == m_pUltraGraphics)
     {
         OnDataChanged();
     }
