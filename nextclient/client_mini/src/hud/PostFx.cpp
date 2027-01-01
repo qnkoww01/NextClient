@@ -432,6 +432,12 @@ std::vector<float>& hud::ShadowCasters()
 
 void hud::CaptureView()
 {
+    // This runs before anything else may have loaded OpenGL: the pointers are null until then
+    if (!ncl_gl::EnsureLoaded())
+    {
+        return;
+    }
+
     glGetFloatv(GL_PROJECTION_MATRIX, g_projection);
     glGetFloatv(GL_MODELVIEW_MATRIX, g_modelview);
     g_view_captured = true;
