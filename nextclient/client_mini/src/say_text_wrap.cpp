@@ -10,6 +10,7 @@
 #include "main.h"
 #include "chat_wrap.h"
 #include "say_text_line.h"
+#include "chat_anim.h"
 #include "hud/vgui_surface.h"
 
 // windows.h turns the name into CreateFontA/W
@@ -69,6 +70,13 @@ namespace
 
     int CharWidth(wchar_t c)
     {
+        // The animated chat draws with its own font, so it has to wrap by that font's widths
+        int animated = ChatAnim_CharWidth(c);
+        if (animated >= 0)
+        {
+            return animated;
+        }
+
         wchar_t text[2] = {c, 0};
         int width = 0;
         int height = 0;
@@ -90,7 +98,8 @@ namespace
     }
 
     // `line` has to be the newest line, with only empty ones after it.
-    void WrapLine(int line)
+    // Returns where the message starts now and how many lines it takes.
+    std::pair<int, int> WrapLine(int line)
     {
         SayTextLine* lines = SayTextLines();
 
@@ -104,14 +113,14 @@ namespace
             ChatWrap_Split(lines[line].m_line, screen_width - kLineStart - kRightMargin, CharWidth, kSayTextMaxLines);
         if (pieces.size() < 2)
         {
-            return;
+            return {line, 1};
         }
 
         // Scrolling drops the oldest message with its continuation lines, so `line` moves up but
         // never off the top: kSayTextMaxLines pieces fit once it is the first line.
         while (CountEmptyLines(lines) < (int)pieces.size() - 1)
         {
-            line -= client()->ScrollTextUp();
+            line -= client()->ScrollTextUp.InvokeChained();
         }
 
         SayTextLine& head = lines[line];
@@ -131,6 +140,8 @@ namespace
             // colorized, and no range starts at 0, so the space is not drawn.
             next.m_line[0] = L' ';
         }
+
+        return {line, static_cast<int>(pieces.size())};
     }
 } // namespace
 
@@ -138,6 +149,10 @@ void SayTextWrap_Subscribe(nitroapi::NitroApiInterface* nitro_api, std::vector<s
 {
     unsub.emplace_back(
         nitro_api->GetClientData()->CHudSayText__EnsureTextFitsInOneLineAndWrapIfHaveTo |=
-        [](goldsrc::cstrike::CHudSayText* const, int line, const auto&) { WrapLine(line); }
+        [](goldsrc::cstrike::CHudSayText* const say_text, int line, const auto&) {
+            const auto [first, count] = WrapLine(line);
+            ChatAnim_OnMessage(say_text, first, count);
+        }
     );
+    ChatAnim_Subscribe(nitro_api, unsub);
 }

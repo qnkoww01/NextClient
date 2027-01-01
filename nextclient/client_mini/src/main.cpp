@@ -42,6 +42,7 @@
 #include "invert_mouse.h"
 #include "multi_button_binds.h"
 #include "say_text_wrap.h"
+#include "chat_anim.h"
 #include "studio/StudioAnimation.h"
 #include "studiorenderer.h"
 #include "view.h"
@@ -234,6 +235,7 @@ static void HUD_InitPost()
     gEngfuncs.pfnRegisterVariable("cyber_shadows", "1", 1 /* FCVAR_ARCHIVE */);
     // Master switch: the "Ultra Graphics" tick box in Options -> Video
     gEngfuncs.pfnRegisterVariable("cyber_ultra", "1", 1 /* FCVAR_ARCHIVE */);
+    gEngfuncs.pfnRegisterVariable("cyber_chat_anim", "1", 1 /* FCVAR_ARCHIVE */);
 
     ViewInit();
     FovInit();
@@ -647,6 +649,7 @@ private:
             g_GameHud.reset();
         }
         RadarHooks_UnpatchHudText();
+        ChatAnim_Shutdown();
 
         radar_performance_.reset();
 

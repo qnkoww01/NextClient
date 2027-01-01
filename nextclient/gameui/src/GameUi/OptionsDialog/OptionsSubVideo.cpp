@@ -159,10 +159,15 @@ COptionsSubVideo::COptionsSubVideo(
     m_pMsaa->SetVisible(false);
     if (vgui2::Panel* msaa_label = FindChildByName("MsaaLabel", true))
         msaa_label->SetVisible(false);
-    // Just above "Wait for vertical sync", where the hidden MSAA box leaves room
-    int vsync_x, vsync_y;
-    m_pVsync->GetPos(vsync_x, vsync_y);
-    m_pUltraGraphics->SetBounds(vsync_x, vsync_y - 28, 240, 24);
+    // OptionsSubVideo.res places the box; with an older .res put it under "Shader rendering"
+    int ultra_x, ultra_y;
+    m_pUltraGraphics->GetPos(ultra_x, ultra_y);
+    if (ultra_x == 0 && ultra_y == 0)
+    {
+        int shader_x, shader_y;
+        m_pShaderRenderer->GetPos(shader_x, shader_y);
+        m_pUltraGraphics->SetBounds(shader_x, shader_y + 22, 240, 24);
+    }
     ResetDisplayModeControls();
     PrepareResolutionList();
 

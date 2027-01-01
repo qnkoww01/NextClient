@@ -189,6 +189,21 @@ uniform sampler2D uShadow;
 uniform mat4 uViewToLight;
 uniform float uShadows;
 
+// The engine draws the sky as a cube around the camera. It is not a wall of the map: the contact
+// shadow would outline its edges and the floor gloss would mirror its bottom face.
+uniform mat3 uViewRotation;
+uniform float uSkyDistance;
+
+bool IsSky()
+{
+    if (uSkyDistance <= 0.0)
+    {
+        return false;
+    }
+    vec3 world = abs(ViewPos(vUv) * uViewRotation); // offset from the camera, along the map's axes
+    return max(world.x, max(world.y, world.z)) > uSkyDistance;
+}
+
 float SunShadow(vec3 p)
 {
     vec3 s = (uViewToLight * vec4(p, 1.0)).xyz * 0.5 + 0.5;
@@ -220,7 +235,7 @@ void main()
     vec3 near = (Scene(vec2(1, 0)) + Scene(vec2(-1, 0)) + Scene(vec2(0, 1)) + Scene(vec2(0, -1))) * 0.25;
     color += clamp(color - near, -0.08, 0.08) * 0.7;
 
-    float depth = Depth(vec2(0.0));
+    float depth = IsSky() ? 1.0 : Depth(vec2(0.0));
     if (uFloor > 0.0 && depth > 0.3 && depth < 0.99999)
     {
         color = FloorReflection(color);
@@ -544,6 +559,17 @@ void hud::DrawPostFx(float floor_gloss, bool shadows, const float* origin, const
     glUniform1i(glGetUniformLocation(g_program, "uShadow"), 2);
     glUniform1f(glGetUniformLocation(g_program, "uShadows"), shadowed ? 1.0f : 0.0f);
     glUniformMatrix4fv(glGetUniformLocation(g_program, "uViewToLight"), 1, GL_FALSE, view_to_light);
+
+    // The sky cube sits at about 0.57 of the far plane (the map's zmax) on every axis
+    const float far_plane = g_projection[14] / (g_projection[10] + 1.0f);
+    const float sky_distance = std::isfinite(far_plane) && far_plane > 0.0f ? far_plane * 0.5f : 0.0f;
+    const float view_rotation[9] = {
+        g_modelview[0], g_modelview[1], g_modelview[2],
+        g_modelview[4], g_modelview[5], g_modelview[6],
+        g_modelview[8], g_modelview[9], g_modelview[10],
+    };
+    glUniformMatrix3fv(glGetUniformLocation(g_program, "uViewRotation"), 1, GL_FALSE, view_rotation);
+    glUniform1f(glGetUniformLocation(g_program, "uSkyDistance"), sky_distance);
 
     float view_sun[3];
     for (int row = 0; row < 3; row++)

@@ -60,6 +60,8 @@ add_library(${PROJECT_NAME} SHARED
         src/say_text_wrap.h
         src/chat_wrap.cpp
         src/chat_wrap.h
+        src/chat_anim.cpp
+        src/chat_anim.h
         src/inspect.cpp
         src/inspect.h
         src/commands.cpp
