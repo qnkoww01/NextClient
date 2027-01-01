@@ -337,19 +337,10 @@ void main()
         }
     }
 
-    if (uAtmosphere > 0.0)
+    // The sky only: walls and floors keep their own colors
+    if (uAtmosphere > 0.0 && sky)
     {
-        if (sky)
-        {
-            color = Sky(color, normalize(WorldOffset()));
-        }
-        else if (depth > 0.3 && depth < 0.99999)
-        {
-            // The same air in front of far walls, so they sit under this sky
-            vec3 world = WorldOffset();
-            float far = smoothstep(700.0, 3200.0, length(world));
-            color = mix(color, HazeColor(normalize(world), Daylight(color * 1.5)), far * 0.22);
-        }
+        color = Sky(color, normalize(WorldOffset()));
     }
 
     oColor = vec4(clamp(color, 0.0, 1.0), 1.0);
